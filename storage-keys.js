@@ -32,6 +32,10 @@ const LS = {
     transport: 'ai_transport',
     cache: 'ai_result_cache_v1',
     locale: 'exactfill_locale',   // без префікса ai_ — так воно вже збережено в користувачів
+    tab: 'ai_panel_tab',
+    updateAuto: 'ai_update_auto',
+    updateCheck: 'ai_update_check_v1',
+    updateDismissed: 'ai_update_dismissed',
 };
 
 /** Ключі, які плагін лише ПРИБИРАЄ. Тримаємо їх тут, щоб не завести повторно. */

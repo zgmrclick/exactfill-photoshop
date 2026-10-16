@@ -122,6 +122,11 @@
   робочі файли лише в ASCII-шляху (`%PROGRAMDATA%\ExactFill`); у cmd фон — `start /b ""`.
   **Паритет Windows не заявляти**, доки не перевірено в справжньому Photoshop на Windows.
 - Окремий `.psjs` не має мережевих дозволів (sandbox без manifest) — це не фаєрвол.
+- **Перевірка оновлень** (`update-check.js`): прямий GET до `api.github.com` з таймаутом 8 с; запасний
+  curl — лише для ручної «Перевірити зараз» (30 с: міст ExtendScript повільний) і **не** через
+  `netFetch`: блок GitHub не має перемикати глобальний маршрут провайдерів на curl. Фонова перевірка
+  мовчить при відмові — без вікна консолі на Windows щодня. Самооновлення немає свідомо: `plugin:/`
+  лише на читання, а писати в Plug-ins обхідним шляхом = плагін, що сам переписує свій код.
 
 ## UXP UI
 
@@ -135,10 +140,21 @@
 - `sp-number-field` не малюється → `sp-slider` з фолбеком на сегменти (`[ui] sp-slider не намалювався` у
   лозі — штатно). `sp-picker` після асинхронного наповнення не перемальовує trigger → збирати новий picker
   поза DOM з готовими options і `value`, замінити, перевісити `change`.
-- Hybrid: Spectrum `sp-picker`/`sp-checkbox` + власні `<button>` з inline SVG. CSS-border chevron
-  ламається; SVG logo без gradient/`defs`.
-- Viewport-shell: `html/body` 100 % без скролу, нерухомий `.brand-bar`, скролить `#main.panel-scroll`
+- ⚠️ **PS 27.11 (UXP 25.2): рідні `<button>`, `<textarea>`, `<select>` малюються віджетами хоста** й
+  ігнорують `background`/`border`/`border-radius`; `appearance: none` не допомагає (виміряно живим CSS).
+  Наслідки були: «Генерувати» сіра, активний рівень якості не видно, промпт — білий текст на світлому.
+  Канон: власні контроли — `div[role=button]` через `ui-dom.js` (`button()`, `setDisabled()` — у div нема
+  рідного `disabled`, стан у властивості + `aria-disabled` + класі `is-disabled`); багаторядкові поля —
+  `sp-textarea`; списки — `sp-picker`. `sp-button quiet` теж малюється заливкою → другорядні дії —
+  посилання `.link-btn`. Гейт — тест «critical panel controls use deterministic UXP-safe markup».
+- `gap` з двома значеннями (`6px 16px`) UXP не бере — елементи злипаються; відступ `margin`.
+  `:first-child`/`:last-child` теж не покладатись: `dom.fill()` ставить `row-first`, сегменти — `seg-last`.
+- Hybrid: Spectrum `sp-picker`/`sp-checkbox`/`sp-textarea` + власні div-кнопки з inline SVG. CSS-border
+  chevron ламається; SVG logo без gradient/`defs`.
+- Viewport-shell: `html/body` 100 % без скролу, нерухомі вкладки `.tabs`, скролить один `#panel-scroll`
   (`min-height:0; overflow-y:auto`). Мінімум 230 px без горизонтального overflow.
+- Порядок старту: вбудований перелік моделей → решта панелі → мережевий перелік у фоні. Через curl
+  мережевий перелік їде до 20 с; доки `initUI` чекав його першим, панель стояла без маршруту й пресетів.
 - Іконка панелі — PNG RGBA 8-біт 23×23/46×46; у manifest `panel-dark.png`, на диску `@1x`/`@2x`, окремо
   light/dark з `species: "toolbar"`. Зміна іконок — нова patch-версія (кеш метаданих).
 - Manifest: `localFileSystem: "request"`, домени, `launchProcess.schemes: ["https"]`. Promise від
@@ -146,6 +162,13 @@
 - Runtime без абсолютних шляхів і `.nativePath`; регістр `require` — точний (Windows).
 - Панель UXP не потрапляє в захоплення вікна (малюється окремим шаром) — лише повноекранний знімок;
   синтетичний `cmd+V` у поле не приймається.
+- **Цикл розробки без перезапуску:** `./deploy.sh --dev` кладе `dev/live-css.js` — панель раз на секунду
+  перечитує `style.css` із папки плагіна (правка CSS → `./deploy.sh --dev` → видно за секунду). Проба
+  розкладки: `dev/probe.json` `{"measure": ["#generate-btn", ".seg-btn"]}` → розміри й обчислені стилі в
+  `PluginData/dev-probe-out.txt`. `eval`/`new Function` в UXP заборонені — тому проба даними, не кодом.
+  Розмітка й JS — лише перезапуск Photoshop. Без `--dev` папка `dev/` не деплоїться, у ZIP її нема.
+- `.psjs` через `open -a Photoshop` питає «Виконати JavaScript?» — діалог малює не Photoshop,
+  computer-use його не натисне. Для проб — `do javascript` (ExtendScript) або `dev/probe.json`.
 
 ## Сховище, витрати, збірка
 

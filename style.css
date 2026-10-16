@@ -1,4 +1,11 @@
-/* ExactFill panel UI. Host tokens keep the panel native in every Photoshop theme. */
+/* ExactFill panel UI. Host tokens keep the panel native in every Photoshop theme.
+
+   ⚠️ UXP-ОБМЕЖЕННЯ (виміряно, див. PLATFORM.md → «UXP UI»):
+   - лише flex: display:grid у PS 27 прибирав контроли без помилки;
+   - :empty і :nth-child ігноруються — стан і ряди ставить JS класами;
+   - box-sizing не глобальний — border-box ставимо там, де є border + flex-basis;
+   - від PS 27.11 <button>/<textarea> малюються рідними віджетами й наших
+     background/border не слухають — тому кнопки тут div[role=button]. */
 
 :root {
     --space-1: 4px;
@@ -10,13 +17,15 @@
     --fg: var(--uxp-host-text-color, #f1f1f1);
     --fg-dim: var(--uxp-host-text-color-secondary, #a9a9a9);
     --bg: var(--uxp-host-background-color, #323232);
-    --surface: var(--uxp-host-background-color-secondary, rgba(127, 127, 127, 0.11));
-    --surface-raised: rgba(127, 127, 127, 0.16);
-    --surface-hover: rgba(127, 127, 127, 0.22);
+    --surface: rgba(127, 127, 127, 0.11);
+    --surface-raised: rgba(127, 127, 127, 0.18);
+    --surface-hover: rgba(127, 127, 127, 0.26);
     --line: var(--uxp-host-border-color, rgba(127, 127, 127, 0.35));
     --line-strong: rgba(127, 127, 127, 0.55);
-    --accent: var(--uxp-host-link-text-color, #2d8cff);
-    --accent-hover: #4299ff;
+    --accent: #1473e6;
+    --accent-hover: #0d66d0;
+    --accent-soft: rgba(20, 115, 230, 0.16);
+    --on-accent: #ffffff;
     --success: #2d9d78;
     --warning: #e68619;
     --danger: #e34850;
@@ -43,46 +52,46 @@ body {
 
 .hidden { display: none !important; }
 
-/* The header never scrolls away; #main and #auth own the vertical scrollbar. */
-.brand-bar {
-    z-index: 2;
+/* ── Вкладки. Нерухомі; скролить лише .panel-scroll під ними. ─────────────── */
+.tabs {
     display: flex;
     flex: 0 0 auto;
-    align-items: center;
-    gap: var(--space-2);
     min-width: 0;
-    min-height: 38px;
-    box-sizing: border-box;
-    padding: 6px 10px;
+    padding: 0 6px;
     background: var(--bg);
     border-bottom: 1px solid var(--line);
 }
-
-.brand-icon { flex: 0 0 auto; width: 22px; height: 22px; }
-.brand-copy { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
-.brand-copy strong { font-size: 12px; line-height: 1.15; letter-spacing: .1px; }
-.brand-copy span {
-    overflow: hidden;
+.tab {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 0;
+    min-height: 32px;
+    box-sizing: border-box;
+    padding: 0 4px;
     color: var(--fg-dim);
-    font-size: 9px;
-    line-height: 1.2;
-    text-overflow: ellipsis;
+    border-bottom: 2px solid transparent;
+    font-size: 11px;
+    font-weight: 600;
     white-space: nowrap;
+    cursor: pointer;
 }
-.version { flex: 0 0 auto; color: var(--fg-dim); font-size: 9px; }
+.tab:hover { color: var(--fg); }
+.tab.active { color: var(--fg); border-bottom-color: var(--accent); }
 
 .panel-scroll {
     flex: 1 1 auto;
     min-width: 0;
     min-height: 0;
     box-sizing: border-box;
-    padding: 11px 10px 14px;
+    padding: 10px 10px 14px;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-color: var(--line-strong) transparent;
     scrollbar-width: thin;
 }
-
 .panel-scroll::-webkit-scrollbar { width: 8px; }
 .panel-scroll::-webkit-scrollbar-track { background: transparent; }
 .panel-scroll::-webkit-scrollbar-thumb {
@@ -91,236 +100,162 @@ body {
     border-radius: 8px;
     background-clip: padding-box;
 }
-.panel-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--fg-dim); }
 
-.auth-panel { padding-top: var(--space-4); }
+.view { display: block; min-width: 0; }
 
-/* Primary task */
-.primary-workflow { display: block; min-width: 0; }
+/* ── Типографіка й поля ───────────────────────────────────────────────────── */
+.caption {
+    display: block;
+    margin: 0 0 3px;
+    color: var(--fg-dim);
+    font-size: 10px;
+    font-weight: 600;
+}
 .field-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-2);
-    margin-bottom: 6px;
+    margin: 12px 0 4px;
 }
-.field-title {
-    display: block;
-    margin: 0 0 5px;
-    color: var(--fg);
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.25;
-}
-.field-head .field-title { margin-bottom: 0; font-size: 12px; }
+.field-title { display: block; margin: 0; color: var(--fg); font-size: 12px; font-weight: 600; line-height: 1.25; }
+.field { min-width: 0; margin: 10px 0 0; }
 
-#prompt-input,
-#report-summary,
-#report-details {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    padding: 9px 10px;
-    color: var(--fg);
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    font-family: inherit;
-    font-size: 12px;
-    line-height: 1.45;
-    resize: vertical;
-}
-/* Довгий промпт має прокручуватись усередині поля, а не розтягувати панель.
-   Це не має стосунку до стелі введення — її знімає maxlength у розмітці. */
-#prompt-input { min-height: 88px; max-height: 220px; overflow-y: auto; margin: 0 0 10px; }
-
-/* Лічильник символів. Показуємо лише коли текст наблизився до межі: постійне
-   «12 / 10000» у 230-піксельній панелі — шум, а от мовчазна стеля коштувала
-   користувачам обрізаних промптів. */
+/* Лічильник символів: видно лише коли текст наблизився до межі. */
 .char-count {
     flex: 0 0 auto;
     color: var(--fg-dim);
     font-size: 9px;
-    font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 .char-count.near { color: var(--warning); }
 .char-count.full { color: var(--danger); font-weight: 600; }
-#report-summary,
-#report-details { min-height: 42px; margin: 0 0 var(--space-2); }
-#report-details { min-height: 72px; }
-#prompt-input:hover,
-#report-summary:hover,
-#report-details:hover { border-color: var(--line-strong); }
-#prompt-input:focus,
-#report-summary:focus,
-#report-details:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
-}
-
-.control-grid { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.control-stack { min-width: 0; }
-.control-stack sp-picker { width: 100%; }
-.quality-field { margin-top: 10px; }
-
-.row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    margin-bottom: var(--space-2);
-    flex-wrap: wrap;
-}
-.field { min-width: 0; margin-bottom: var(--space-2); }
-.lbl { flex: 0 0 auto; min-width: 62px; color: var(--fg-dim); }
-.lbl-2 { min-width: 0; margin-left: var(--space-1); }
-.grow { flex: 1 1 auto; min-width: 0; }
 
 sp-picker,
 sp-textfield,
+sp-textarea,
 sp-slider { max-width: 100%; }
+sp-picker { width: 100%; }
 sp-textfield { width: 100%; margin-bottom: var(--space-2); }
+sp-textarea { width: 100%; margin-bottom: var(--space-2); }
 sp-slider { width: 100%; }
+/* Висота промпта — CSS: rows у UXP ігнорується. */
+#prompt-input { height: 84px; margin-bottom: 0; }
+#report-details { height: 72px; }
 
-.language-select {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: 30px;
+/* ── Модель ───────────────────────────────────────────────────────────────── */
+.model-row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.model-cell { flex: 1 1 130px; min-width: 0; }
+.provider-cell { flex: 1 1 96px; }
+
+/* ── Чипи під промптом: пресети, референси ────────────────────────────────── */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; margin-top: 6px; }
+.chips-inline { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.chip {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    max-width: 100%;
+    min-height: 20px;
     box-sizing: border-box;
-    padding: 0 8px;
-    color: var(--fg);
+    padding: 1px 8px;
+    overflow: hidden;
+    color: var(--fg-dim);
     background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    font-family: inherit;
-    font-size: 11px;
+    border-radius: 10px;
+    font-size: 10px;
+    white-space: nowrap;
+    cursor: pointer;
 }
+.chip:hover { color: var(--fg); border-color: var(--line-strong); }
+.chip.on { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.chip-add { border-style: dashed; }
+.chip-ref { cursor: default; color: var(--fg); padding-right: 2px; }
+.chip-x { padding: 0 4px; color: var(--fg-dim); cursor: pointer; }
+.chip-x:hover { color: var(--danger); }
 
-/* Segmented quality control */
+/* ── Сегментний перемикач (якість, маршрут, числа) ────────────────────────── */
 .seg {
     display: flex;
     min-width: 0;
-    min-height: 32px;
     overflow: hidden;
-    background: rgba(0, 0, 0, .08);
+    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
 }
 .seg-btn {
+    display: flex;
     flex: 1 1 0;
-    /* ⚠️ ОБОВ'ЯЗКОВО: глобального box-sizing у цьому файлі немає, а в кнопки є
-       border-right. Без border-box він додається до flex-basis, і три кнопки по
-       33.333 % дають 100 % + 3px — рядок переповнюється й переносить третю. */
+    align-items: center;
+    justify-content: center;
+    /* border-right + flex-basis без border-box переповнюють рядок */
     box-sizing: border-box;
     min-width: 0;
-    min-height: 32px;
-    padding: 5px 2px;
+    min-height: 26px;
+    padding: 3px 2px;
     overflow: hidden;
     color: var(--fg-dim);
-    background: transparent;
-    border: none;
     border-right: 1px solid var(--line);
-    font-family: inherit;
     font-size: 10px;
     font-weight: 600;
-    text-overflow: ellipsis;
     white-space: nowrap;
     cursor: pointer;
 }
-.seg-btn:last-child { border-right: none; }
-
-/* Два ряди по три — коли рівнів більше чотирьох (gpt-image-2.5).
-   Класи рядів ставить main.js: покладатись на :nth-child у UXP не можна.
-
-   ⚠️ ВИМІРЯНО В PS 27.5.0: з flex-basis рівно 33.333 % рядок переповнювався
-   на кілька пікселів і кнопки лягали ПО ДВІ, а не по три — при тому що в
-   браузерному стенді все було правильно. Тому базис із запасом: 3 × 30 % = 90 %
-   влазить завжди, 4 × 30 % = 120 % гарантовано переноситься. Відсоток, а не
-   пікселі, тому поведінка не залежить від ширини панелі. */
+.seg-btn.seg-last { border-right: none; }
+.seg-btn:hover { color: var(--fg); background: var(--surface-hover); }
+.seg-btn.active { color: var(--on-accent); background: var(--accent); }
+/* Два ряди по три, коли рівнів більше чотирьох. Ряди ставить main.js.
+   ⚠️ Базис 30 %, не 33.333 %: у PS 27.5 точна третина переповнювала рядок. */
 .seg-wrap { flex-wrap: wrap; }
 .seg-wrap .seg-btn { flex: 1 1 30%; }
 .seg-wrap .seg-btn.seg-row-end { border-right: none; }
 .seg-wrap .seg-btn.seg-row-top { border-bottom: 1px solid var(--line); }
-.seg-btn:hover,
-.seg-btn:focus { color: var(--fg); background: var(--surface-hover); outline: none; }
-.seg-btn.active { color: #fff; background: var(--accent); }
 
-.plan-card {
+/* ── Кнопки (div[role=button]) ────────────────────────────────────────────── */
+.btn {
     display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    min-height: 44px;
-    box-sizing: border-box;
-    margin: 10px 0 0;
-    padding: 8px 9px;
-    overflow-wrap: anywhere;
-    color: var(--fg);
-    background: var(--surface-raised);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    font-size: 10px;
-    line-height: 1.4;
-}
-.plan-icon {
-    display: flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    color: #fff;
-    background: var(--accent);
-    border-radius: 50%;
-}
-.plan-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.plan-alert { display: none; }
-.plan-card.dim .plan-check { display: none; }
-.plan-card.dim .plan-alert { display: inline; }
-.plan-copy { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
-.plan-copy strong { color: var(--fg); font-size: 10px; line-height: 1.25; }
-#plan-line { margin-top: 1px; color: var(--fg-dim); }
-.plan-card.dim .plan-icon { color: var(--fg-dim); background: transparent; border: 1px solid var(--line-strong); }
-.plan-card.dim .plan-copy strong { color: var(--fg-dim); }
-
-.action-group { margin-top: 9px; }
-.gen-row { margin: 0; flex-wrap: nowrap; }
-#generate-btn { width: 100%; }
-.regen-btn { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
-/* Дві вторинні кнопки поруч, але панель буває вузька: базис 110px змушує їх
-   перенестись у стовпчик замість того, щоб «Перегенерувати» стиснулось у три
-   літери з трикрапкою. */
-.regen-row { margin: 0; gap: 4px; }
-.regen-row .regen-btn { width: auto; flex: 1 1 110px; }
-.action-btn {
-    display: inline-flex;
+    flex: 1 1 auto;
     align-items: center;
     justify-content: center;
     gap: 6px;
     min-width: 0;
-    min-height: 34px;
+    min-height: 32px;
     box-sizing: border-box;
-    padding: 6px 10px;
+    padding: 4px 10px;
+    overflow: hidden;
     color: var(--fg);
     background: var(--surface-raised);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
-    font-family: inherit;
     font-size: 11px;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
 }
-.action-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.action-btn:hover, .action-btn:focus { border-color: var(--accent); outline: none; }
-.primary-btn { color: #fff; background: var(--accent); border-color: var(--accent); }
-.primary-btn:hover, .primary-btn:focus { background: var(--accent-hover); border-color: var(--accent-hover); }
-.action-btn:disabled { color: var(--fg-dim); background: rgba(0, 0, 0, .12); border-color: var(--line); cursor: default; opacity: .65; }
+.btn svg { flex: 0 0 auto; width: 16px; height: 16px; margin-right: 2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.btn:hover { background: var(--surface-hover); }
+.btn-primary { min-height: 34px; color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-size: 12px; }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.is-disabled,
+.btn.is-disabled:hover { color: var(--line-strong); background: transparent; border-color: var(--line); cursor: default; }
+.btn-primary.is-disabled { color: rgba(255, 255, 255, .55); background: rgba(20, 115, 230, .45); border-color: transparent; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin-top: 6px; }
+.btn-row .btn { flex: 1 1 100px; }
+.link-row { display: flex; flex-wrap: wrap; min-width: 0; margin-top: 14px; }
+/* gap із двома значеннями UXP не бере — відступ полем */
+.link-row .link-btn { margin: 0 16px 6px 0; }
+.link-btn,
+.link { color: var(--accent); font-weight: 600; cursor: pointer; }
+.link-btn:hover,
+.link:hover { text-decoration: underline; }
+
+.action-group { margin-top: 12px; }
 
 .spinner {
     flex: 0 0 auto;
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     border: 2px solid var(--line);
     border-top-color: var(--accent);
     border-radius: 50%;
@@ -328,19 +263,37 @@ sp-slider { width: 100%; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.status-region { margin-top: 4px; }
-.status {
-    margin: 0;
-    min-height: 0;
+/* Що саме буде запрошено — одним рядком під кнопкою. */
+.plan {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+    margin: 6px 0 0;
     overflow-wrap: anywhere;
     color: var(--fg-dim);
     font-size: 10px;
+    line-height: 1.35;
 }
-.status.has-content { margin-top: 5px; }
-.hint { margin: 0 0 var(--space-2); color: var(--fg-dim); line-height: 1.45; }
-.hint a { color: var(--accent); }
+.plan-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    margin-top: 4px;
+    background: var(--success);
+    border-radius: 3px;
+}
+.plan.dim .plan-dot { background: var(--warning); }
+.plan-copy { flex: 1 1 auto; min-width: 0; }
+.plan-copy strong { color: var(--fg); font-weight: 600; }
+.plan.dim .plan-copy strong { color: var(--warning); }
+#plan-line { margin-left: 3px; }
 
-.residual { margin: 3px 0 0; min-height: 0; font-size: 10px; overflow-wrap: anywhere; }
+.status-region { margin-top: 2px; }
+.status { margin: 0; overflow-wrap: anywhere; color: var(--fg-dim); font-size: 10px; }
+.status.has-content { margin-top: 6px; }
+.hint { margin: 0 0 var(--space-2); color: var(--fg-dim); font-size: 10px; line-height: 1.45; }
+.residual { margin: 3px 0 0; font-size: 10px; overflow-wrap: anywhere; }
 .residual.ok { color: var(--success); }
 .residual.warn { color: var(--warning); }
 
@@ -359,61 +312,66 @@ sp-slider { width: 100%; }
 .preview img { display: block; width: 100%; height: auto; }
 .cost { margin: 6px 0 0; color: var(--fg-dim); font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
 
-/* Advanced tools: a single quiet accordion stack instead of competing cards. */
-.advanced-label {
-    margin: 16px 0 6px;
-    color: var(--fg-dim);
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: .5px;
-    text-transform: uppercase;
-}
-.advanced-stack {
-    overflow: hidden;
-    background: rgba(0, 0, 0, .06);
+/* ── Картки, групи, розкривні секції ──────────────────────────────────────── */
+.card {
+    box-sizing: border-box;
+    padding: 10px;
+    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
 }
-.advanced-stack .section { margin: 0; border-top: 1px solid var(--line); }
-.advanced-stack .section:first-child { border-top: none; }
+.auth-card { margin-top: 10px; }
+.group { min-width: 0; margin: 0 0 16px; }
+.group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: 0 0 6px;
+}
+.group-title { color: var(--fg); font-size: 11px; font-weight: 600; }
+.version { color: var(--fg-dim); font-size: 10px; }
+
+.collapsible.card { padding: 0; margin-top: 12px; }
+.inline-section { margin-top: 10px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .collapsible .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    min-height: 38px;
+    min-height: 32px;
     box-sizing: border-box;
-    padding: 8px 9px;
+    padding: 6px 2px;
     color: var(--fg-dim);
     cursor: pointer;
-    user-select: none;
 }
+.collapsible.card .head { padding: 6px 9px; }
 .collapsible .head:hover { color: var(--fg); }
-.collapsible .head:focus { color: var(--fg); outline: 1px solid var(--accent); outline-offset: -1px; }
-.collapsible .body { padding: 2px 9px 12px 35px; }
-.head-label { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 9px; min-width: 0; }
+.collapsible .body { padding: 2px 2px 10px; }
+.collapsible.card .body { padding: 2px 9px 10px; }
+.head-label { display: flex; flex: 1 1 auto; align-items: center; gap: 7px; min-width: 0; }
 .head-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.head-summary { color: var(--fg-dim); font-size: 10px; white-space: nowrap; }
 .section-icon {
     flex: 0 0 auto;
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.35;
     stroke-linecap: round;
     stroke-linejoin: round;
 }
-.head-trailing { display: inline-flex; align-items: center; gap: var(--space-2); }
+.head-trailing { display: flex; align-items: center; gap: 6px; }
 .chevron {
     flex: 0 0 auto;
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
-    transform: rotate(0deg);
     transition: transform .15s ease;
 }
 .head[aria-expanded="true"] .chevron { transform: rotate(180deg); }
@@ -421,20 +379,36 @@ sp-slider { width: 100%; }
 .badge {
     min-width: 16px;
     box-sizing: border-box;
-    padding: 1px 5px;
-    color: #fff;
+    padding: 0 5px;
+    color: var(--on-accent);
     background: var(--accent);
-    border-radius: 8px;
+    border-radius: 7px;
     font-size: 9px;
     line-height: 14px;
     text-align: center;
 }
+.dot { width: 6px; height: 6px; background: var(--accent); border-radius: 3px; }
 
 .checks { display: flex; flex-direction: column; gap: var(--space-1); margin: 6px 0 0; }
-.checks .unsupported,
 .unsupported { opacity: .45; }
 
-/* Lists */
+/* ── Оновлення ────────────────────────────────────────────────────────────── */
+.update-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 10px;
+    padding: 6px 6px 6px 9px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-md);
+}
+.update-text { flex: 1 1 auto; min-width: 0; color: var(--fg); font-size: 10px; overflow-wrap: anywhere; }
+
+/* ── Списки ───────────────────────────────────────────────────────────────── */
+.list { min-width: 0; }
+.list-empty { color: var(--fg-dim); font-size: 10px; }
 .preset-row,
 .history-row,
 .cache-row,
@@ -446,11 +420,8 @@ sp-slider { width: 100%; }
     padding: 5px 0;
     border-top: 1px solid var(--line);
 }
-.preset-row:first-child,
-.history-row:first-child,
-.cache-row:first-child,
-.usage-row:first-child { border-top: none; }
-.preset-row sp-checkbox { flex: 1 1 auto; min-width: 0; }
+.row-first { border-top: none; }
+.preset-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-prompt,
 .cache-info {
     flex: 1 1 auto;
@@ -462,86 +433,63 @@ sp-slider { width: 100%; }
 .history-prompt { cursor: pointer; }
 .history-prompt:hover { color: var(--accent); }
 .cache-info { color: var(--fg-dim); font-size: 10px; }
-.icon-btn,
-.chip-x {
+.icon-btn {
+    display: flex;
     flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    min-height: 22px;
     color: var(--fg-dim);
-    background: transparent;
-    border: none;
+    border-radius: var(--radius-sm);
     font-size: 11px;
     cursor: pointer;
 }
-.icon-btn { min-width: 24px; min-height: 24px; padding: 0 4px; }
-.icon-btn:hover,
-.chip-x:hover { color: var(--danger); }
+.icon-btn:hover { color: var(--danger); background: var(--surface-hover); }
 .mini-btn {
+    display: flex;
     flex: 0 0 auto;
-    min-height: 26px;
-    padding: 2px 8px;
+    align-items: center;
+    min-height: 22px;
+    box-sizing: border-box;
+    padding: 0 8px;
     color: var(--fg);
-    background: var(--surface);
+    background: var(--surface-raised);
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    font-family: inherit;
     font-size: 10px;
     cursor: pointer;
 }
-.mini-btn:hover { color: var(--accent); border-color: var(--accent); }
+.mini-btn:hover { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 
-.chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: 6px; }
-.chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    max-width: 100%;
-    padding: 3px 4px 3px 7px;
-    overflow: hidden;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    font-size: 10px;
-}
-.chip-x { padding: 0 3px; }
-
-/* Usage */
+/* ── Витрати ──────────────────────────────────────────────────────────────── */
 .usage-summary { display: flex; align-items: stretch; gap: var(--space-1); margin-bottom: var(--space-2); }
 .usage-card {
     display: flex;
+    flex: 1 1 0;
     flex-direction: column;
     gap: 2px;
-    flex: 1 1 0;
     min-width: 0;
     padding: 6px;
     background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
 }
 .usage-card-label,
 .usage-card-meta,
 .usage-meta { color: var(--fg-dim); font-size: 9px; }
-.usage-card strong { font-size: 11px; overflow-wrap: anywhere; }
+.usage-card strong { font-size: 12px; overflow-wrap: anywhere; }
 .usage-card-meta { line-height: 1.25; }
-.usage-subhead { margin: 4px 0; color: var(--fg-dim); font-size: 10px; }
 .usage-info { flex: 1 1 auto; min-width: 0; }
 .usage-main { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .usage-meta { margin-top: 1px; line-height: 1.25; overflow-wrap: anywhere; }
 .usage-amount { flex: 0 0 auto; font-weight: 600; }
-.usage-note { margin-top: var(--space-2); }
-
-/* Footer */
-.public-footer {
-    margin-top: 4px;
-    padding: 12px 2px 6px;
-    border-top: 1px solid var(--line);
-}
-.footer-actions { align-items: center; margin-bottom: 6px; }
-.privacy-note { margin-top: var(--space-2); font-size: 9px; }
+.usage-note { margin-top: var(--space-1); }
 
 @media (max-width: 245px) {
     .panel-scroll { padding: 8px; }
-    .brand-copy span { display: none; }
     .seg-btn { font-size: 9px; }
     .usage-summary { flex-direction: column; }
-    .footer-actions sp-button { flex: 1 1 auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

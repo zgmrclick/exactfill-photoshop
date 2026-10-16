@@ -113,9 +113,11 @@ function bytes() {
 
 function human() {
     const b = bytes();
-    if (b < 1024) return `${b} Б`;
-    if (b < 1048576) return `${(b / 1024).toFixed(0)} КБ`;
-    return `${(b / 1048576).toFixed(1)} МБ`;
+    // Одиниці латиницею: рядки кешу вже пишуть «544 KB», і бейдж у
+    // англійському інтерфейсі не має раптом казати «МБ».
+    if (b < 1024) return `${b} B`;
+    if (b < 1048576) return `${(b / 1024).toFixed(0)} KB`;
+    return `${(b / 1048576).toFixed(1)} MB`;
 }
 
 async function get(id) {

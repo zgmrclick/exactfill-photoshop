@@ -6,87 +6,130 @@
 </head>
 <body>
 
-<header class="brand-bar">
-    <img src="icons/exactfill.svg" class="brand-icon" alt="">
-    <div class="brand-copy">
-        <strong>ExactFill</strong>
-        <span data-i18n="brand.tagline">Exact AI edits. Native Photoshop layers.</span>
+<!-- ⚠️ ЖОДНОГО рідного button і textarea у власних контролах. Від Photoshop 27.11
+     UXP малює їх рідними віджетами й ігнорує background/border/border-radius:
+     «Генерувати» ставала сірою, активний рівень якості — невидимим, а текст
+     промпта — білим на світло-сірому. Кнопки тут — div[role=button] (UI у
+     ui-dom.js), багаторядкові поля — sp-textarea. Гейт — тест платформи. -->
+
+<nav class="tabs" role="tablist">
+    <div id="tab-create" class="tab active" role="tab" tabindex="0" aria-controls="view-create"
+         aria-selected="true"><span data-i18n="tab.create">Create</span></div>
+    <div id="tab-history" class="tab" role="tab" tabindex="0" aria-controls="view-history"
+         aria-selected="false"><span data-i18n="tab.history">History</span><span id="history-badge" class="badge hidden"></span></div>
+    <div id="tab-settings" class="tab" role="tab" tabindex="0" aria-controls="view-settings"
+         aria-selected="false"><span data-i18n="tab.settings">Settings</span><span id="settings-dot" class="dot hidden"></span></div>
+</nav>
+
+<div id="panel-scroll" class="panel-scroll">
+
+<!-- ── Створити ─────────────────────────────────────────────────────────── -->
+<section id="view-create" class="view" role="tabpanel" aria-labelledby="tab-create">
+
+    <div id="update-banner" class="update-banner hidden" role="status">
+        <span id="update-text" class="update-text"></span>
+        <div id="update-open" class="link-btn" role="button" tabindex="0" data-i18n="update.download">Download</div>
+        <div id="update-dismiss" class="icon-btn" role="button" tabindex="0"
+             data-i18n-title="update.dismiss" title="Hide until the next version" aria-label="Hide">✕</div>
     </div>
-    <span id="app-version" class="version"></span>
-</header>
 
-<div id="auth" class="panel-scroll auth-panel hidden">
-    <p class="hint">
-        <span data-i18n="auth.needKey">An API key is required for</span>
-        <b id="auth-provider-label">provider</b>.
-        <a href="#" id="open-key-page" data-i18n="auth.getKey">Get a key</a>
-    </p>
-    <sp-textfield id="api-key-input" type="password" maxlength="512" placeholder="Paste API key"
-                  data-i18n-placeholder="auth.placeholder"></sp-textfield>
-    <sp-button id="submit-auth" variant="cta" size="s" data-i18n="auth.save">Save key</sp-button>
-    <p id="auth-status" class="status"></p>
-</div>
+    <div class="model-row">
+        <div class="model-cell provider-cell">
+            <label class="caption" data-i18n="field.provider">Provider</label>
+            <sp-picker id="provider-select" size="s"></sp-picker>
+        </div>
+        <div class="model-cell">
+            <label class="caption" data-i18n="field.model">Model</label>
+            <sp-picker id="model-select" size="s"></sp-picker>
+        </div>
+    </div>
 
-<div id="main" class="panel-scroll hidden">
-    <section class="primary-workflow" aria-labelledby="prompt-label">
+    <div id="auth" class="card auth-card hidden">
+        <p class="hint">
+            <span data-i18n="auth.needKey">An API key is required for</span>
+            <b id="auth-provider-label">provider</b>.
+            <span id="open-key-page" class="link" role="button" tabindex="0" data-i18n="auth.getKey">Get a key</span>
+        </p>
+        <sp-textfield id="api-key-input" type="password" maxlength="512" placeholder="Paste API key"
+                      data-i18n-placeholder="auth.placeholder"></sp-textfield>
+        <sp-button id="submit-auth" variant="cta" size="s" data-i18n="auth.save">Save key</sp-button>
+        <p id="auth-status" class="status"></p>
+    </div>
+
+    <div id="main" class="hidden">
         <div class="field-head">
-            <label id="prompt-label" for="prompt-input" class="field-title" data-i18n="prompt.label">What should change?</label>
+            <label id="prompt-label" class="field-title" data-i18n="prompt.label">What should change?</label>
             <span id="prompt-count" class="char-count hidden" aria-live="polite"></span>
         </div>
         <!-- maxlength ОБОВ'ЯЗКОВИЙ, і не для того, щоб обмежити текст. Поле UXP
              без явного maxlength мовчки перестає приймати введення приблизно на
              256 символах: ні помилки, ні обрізаного хвоста — просто клавіатура
              перестає діяти. Оголошене значення знімає цю невидиму стелю.
-             rows= в UXP не працює взагалі (офіційний перелік відомих проблем) —
-             висоту задає CSS. -->
-        <textarea id="prompt-input" maxlength="10000"
-                  placeholder="Describe the change in the selected area"
-                  data-i18n-placeholder="prompt.placeholder"></textarea>
+             Висоту задає CSS: rows= в UXP не працює. -->
+        <sp-textarea id="prompt-input" maxlength="10000"
+                     placeholder="Describe the change in the selected area"
+                     data-i18n-placeholder="prompt.placeholder"></sp-textarea>
 
-        <div class="control-grid">
-            <div class="control-stack">
-                <label class="field-title" data-i18n="field.provider">Provider</label>
-                <sp-picker id="provider-select" size="s" class="grow"></sp-picker>
-            </div>
-
-            <div class="control-stack">
-                <label class="field-title" data-i18n="field.model">Model</label>
-                <sp-picker id="model-select" size="s" class="grow"></sp-picker>
-            </div>
+        <!-- Пресети й референси — частина запиту, тому вони під промптом, а не
+             в окремих секціях внизу панелі. -->
+        <div class="chips prompt-chips">
+            <div id="preset-chips" class="chips-inline"></div>
+            <div id="ref-list" class="chips-inline"></div>
+            <div id="add-ref-btn" class="chip chip-add" role="button" tabindex="0"
+                 data-i18n-title="refs.hint" title="Style or product references. Your selected area is always first.">
+                <span data-i18n="refs.addShort">+ Reference</span></div>
         </div>
 
-        <div class="field quality-field">
-            <label class="field-title" data-i18n="field.quality">Quality</label>
+        <div class="field">
+            <label class="caption" data-i18n="field.quality">Quality</label>
             <div id="quality-toggle" class="seg" role="group" aria-label="Quality"></div>
         </div>
 
-        <div id="plan-card" class="plan-card dim" aria-live="polite">
-            <span class="plan-icon" aria-hidden="true">
-                <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"></circle><path class="plan-check" d="M6.7 10.2l2.1 2.1 4.6-4.8"></path><path class="plan-alert" d="M10 6.5v4.2M10 13.7h.01"></path></svg>
-            </span>
-            <span class="plan-copy">
-                <strong id="plan-title" data-i18n="plan.notReadyTitle">Not ready</strong>
-                <span id="plan-line"></span>
-            </span>
+        <div class="section collapsible inline-section">
+            <div id="opts-header" class="head" role="button" tabindex="0" aria-controls="opts-body">
+                <span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.5v11A1.5 1.5 0 0 0 7.5 16H16M3.5 6H14A1.5 1.5 0 0 1 15.5 7.5V16"></path></svg><span data-i18n="options.title">Area and edge settings</span></span>
+                <span class="head-trailing"><span id="opts-summary" class="head-summary"></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
+            </div>
+            <div id="opts-body" class="body hidden">
+                <div class="field">
+                    <sp-slider id="context-pad" min="0" max="50" step="5" value="15" value-label="%"
+                               title="How much surrounding content to send to the model"
+                               data-i18n-title="options.contextTitle">
+                        <sp-label slot="label" data-i18n="options.context">Surrounding context</sp-label>
+                    </sp-slider>
+                </div>
+                <div class="field">
+                    <sp-slider id="edge-feather" min="0" max="256" step="2" value="16" value-label=" px"
+                               title="Transition width inside the selection; the AI layer is hidden outside it"
+                               data-i18n-title="options.edgeTitle">
+                        <sp-label slot="label" data-i18n="options.edge">Edge blend</sp-label>
+                    </sp-slider>
+                </div>
+                <div class="checks">
+                    <sp-checkbox id="use-layer-only" size="s" title="Send only the active layer instead of the visible composite"
+                        data-i18n="options.layerOnly" data-i18n-title="options.layerOnlyTitle">Active layer only</sp-checkbox>
+                    <sp-checkbox id="transparent-bg" size="s" title="background=transparent — OpenAI only"
+                        data-i18n="options.transparent" data-i18n-title="options.transparentTitle">Transparent background</sp-checkbox>
+                    <sp-checkbox id="ignore-pixels" size="s" title="Generate from scratch without using the current pixels"
+                        data-i18n="options.ignorePixels" data-i18n-title="options.ignorePixelsTitle">Ignore pixels</sp-checkbox>
+                </div>
+            </div>
         </div>
 
         <div class="action-group">
-            <div class="row gen-row">
-                <button id="generate-btn" type="button" class="action-btn primary-btn grow">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.8l1.1 3.1L14.2 7l-3.1 1.1L10 11.2 8.9 8.1 5.8 7l3.1-1.1L10 2.8z"></path><path d="M15.5 11.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"></path></svg>
-                    <span data-i18n="action.generate">Generate</span>
-                </button>
-                <button id="cancel-btn" type="button" class="action-btn secondary-btn hidden"
-                        data-i18n="action.cancel">Cancel</button>
-                <div id="spinner" class="spinner hidden" aria-hidden="true"></div>
+            <div id="generate-btn" class="btn btn-primary" role="button" tabindex="0">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.8l1.1 3.1L14.2 7l-3.1 1.1L10 11.2 8.9 8.1 5.8 7l3.1-1.1L10 2.8z"></path><path d="M15.5 11.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"></path></svg>
+                <span data-i18n="action.generate">Generate</span>
             </div>
-            <div class="row regen-row">
-                <button id="regen-btn" type="button" class="action-btn secondary-btn regen-btn grow" disabled
-                    title="Same prompt and area, without making a new selection"
-                    data-i18n="action.regenerate" data-i18n-title="action.regenerateTitle">Regenerate</button>
-                <button id="refine-btn" type="button" class="action-btn secondary-btn regen-btn grow" disabled
-                    title="Change the last result by describing what to fix"
-                    data-i18n="action.refine" data-i18n-title="action.refineTitle">Refine</button>
+            <div id="cancel-btn" class="btn btn-secondary hidden" role="button" tabindex="0">
+                <div id="spinner" class="spinner hidden" aria-hidden="true"></div>
+                <span data-i18n="action.cancel">Cancel</span>
+            </div>
+            <!-- Картка плану: що саме буде запрошено — до натискання. -->
+            <div id="plan-card" class="plan dim" aria-live="polite">
+                <span class="plan-dot" aria-hidden="true"></span>
+                <span class="plan-copy"><strong id="plan-title" data-i18n="plan.notReadyTitle">Not ready</strong>
+                <span id="plan-line"></span></span>
             </div>
         </div>
 
@@ -99,146 +142,141 @@
             <img id="preview-img" alt="Preview">
         </div>
 
+        <div id="result-actions" class="btn-row">
+            <div id="regen-btn" class="btn btn-secondary is-disabled" role="button" tabindex="0" aria-disabled="true"
+                 title="Same prompt and area, without making a new selection"
+                 data-i18n="action.regenerate" data-i18n-title="action.regenerateTitle">Regenerate</div>
+            <div id="refine-btn" class="btn btn-secondary is-disabled" role="button" tabindex="0" aria-disabled="true"
+                 title="Change the last result by describing what to fix"
+                 data-i18n="action.refine" data-i18n-title="action.refineTitle">Refine</div>
+        </div>
+
         <p id="cost-line" class="cost hidden"></p>
-    </section>
+    </div>
+</section>
 
-    <div class="advanced-label" data-i18n="advanced.title">Tools and settings</div>
+<!-- ── Історія ──────────────────────────────────────────────────────────── -->
+<section id="view-history" class="view hidden" role="tabpanel" aria-labelledby="tab-history">
+    <div class="group">
+        <div class="group-head">
+            <span class="group-title" data-i18n="usage.title">API cost statistics</span>
+            <span id="usage-badge" class="badge hidden"></span>
+        </div>
+        <div id="usage-summary" class="usage-summary"></div>
+        <p class="hint usage-note" data-i18n="usage.note">Amounts are USD estimates based on standard API pricing.</p>
+    </div>
 
-    <div class="advanced-stack">
-    <div class="section collapsible">
+    <div class="group">
+        <div class="group-head">
+            <span class="group-title" data-i18n="cache.title">Result cache</span>
+            <span id="cache-badge" class="badge hidden"></span>
+        </div>
+        <p class="hint" data-i18n="cache.hint">Recent results are stored locally.</p>
+        <div id="cache-list" class="list"></div>
+    </div>
+
+    <div class="group">
+        <div class="group-head"><span class="group-title" data-i18n="history.title">History</span></div>
+        <p class="hint" data-i18n="history.hint">Click a prompt to use it again.</p>
+        <div id="history-list" class="list"></div>
+    </div>
+
+    <div class="section collapsible card">
         <div id="usage-header" class="head" role="button" tabindex="0" aria-controls="usage-body">
-            <span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"></circle><path d="M12.6 7.2c-.6-.5-1.4-.7-2.3-.7-1.3 0-2.2.6-2.2 1.5 0 2.2 4.5 1.1 4.5 3.6 0 1-.9 1.8-2.5 1.8-.9 0-1.8-.3-2.5-.9M10 5.2v9.6"></path></svg><span data-i18n="usage.title">API cost statistics</span></span>
-            <span class="head-trailing"><span id="usage-badge" class="badge hidden"></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
+            <span class="head-label"><span data-i18n="usage.recent">Recent requests</span></span>
+            <span class="head-trailing"><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
         </div>
-        <div id="usage-body" class="body hidden">
-            <div id="usage-summary" class="usage-summary"></div>
-            <p class="usage-subhead" data-i18n="usage.recent">Recent requests</p>
-            <div id="usage-list"></div>
-            <p class="hint usage-note" data-i18n="usage.note">Amounts are USD estimates based on standard API pricing.</p>
-            <sp-button id="clear-usage-btn" size="s" quiet data-i18n="usage.clear">Clear statistics</sp-button>
+        <div id="usage-body" class="body hidden"><div id="usage-list" class="list"></div></div>
+    </div>
+
+    <!-- quiet sp-button у PS 27.11 малюється заливкою, як основна дія, —
+         другорядні дії тут посиланнями. -->
+    <div class="link-row">
+        <div id="clear-cache-btn" class="link-btn" role="button" tabindex="0" data-i18n="cache.clear">Clear cache</div>
+        <div id="clear-usage-btn" class="link-btn" role="button" tabindex="0" data-i18n="usage.clear">Clear statistics</div>
+    </div>
+</section>
+
+<!-- ── Налаштування ─────────────────────────────────────────────────────── -->
+<section id="view-settings" class="view hidden" role="tabpanel" aria-labelledby="tab-settings">
+    <div class="group">
+        <div class="group-head"><span class="group-title" data-i18n="settings.keys">API key</span></div>
+        <p class="hint"><span data-i18n="privacy.note">Keys stay in Photoshop secure storage.</span></p>
+        <sp-button id="signout" variant="secondary" size="s" data-i18n="auth.change">Change key</sp-button>
+    </div>
+
+    <div class="group">
+        <div class="group-head">
+            <span class="group-title" data-i18n="presets.title">Prompt presets</span>
+            <span id="preset-count" class="badge hidden"></span>
+        </div>
+        <p class="hint" data-i18n="presets.hint">Active presets are appended to every prompt. Toggle them under the prompt.</p>
+        <div id="preset-list" class="list"></div>
+        <sp-textfield id="new-preset-name" maxlength="80" placeholder="Name" data-i18n-placeholder="presets.name"></sp-textfield>
+        <sp-textfield id="new-preset-content" maxlength="2000" placeholder="Text appended to the prompt"
+                      data-i18n-placeholder="presets.content"></sp-textfield>
+        <sp-button id="add-preset-btn" variant="secondary" size="s" data-i18n="presets.add">Add preset</sp-button>
+    </div>
+
+    <div class="group">
+        <div class="group-head"><span class="group-title" data-i18n="settings.input">Request</span></div>
+        <div class="checks">
+            <sp-checkbox id="lossless-input" size="s" checked title="PNG instead of JPEG. Areas above 2 MP automatically use JPEG"
+                data-i18n="options.lossless" data-i18n-title="options.losslessTitle">Lossless input</sp-checkbox>
+            <sp-checkbox id="live-preview" size="s" checked title="Intermediate frames during generation — OpenAI only"
+                data-i18n="options.livePreview" data-i18n-title="options.livePreviewTitle">Live preview</sp-checkbox>
         </div>
     </div>
 
-    <div class="section collapsible">
-        <div id="opts-header" class="head" role="button" tabindex="0" aria-controls="opts-body"><span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.5v11A1.5 1.5 0 0 0 7.5 16H16M3.5 6H14A1.5 1.5 0 0 1 15.5 7.5V16"></path></svg><span data-i18n="options.title">Area and edge settings</span></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></div>
-        <div id="opts-body" class="body hidden">
-            <div class="field">
-                <sp-slider id="context-pad" min="0" max="50" step="5" value="15" value-label="%"
-                           title="How much surrounding content to send to the model"
-                           data-i18n-title="options.contextTitle">
-                    <sp-label slot="label" data-i18n="options.context">Surrounding context</sp-label>
-                </sp-slider>
-            </div>
-
-            <div class="field">
-                <sp-slider id="edge-feather" min="0" max="256" step="2" value="16" value-label=" px"
-                           title="Transition width inside the selection; the AI layer is hidden outside it"
-                           data-i18n-title="options.edgeTitle">
-                    <sp-label slot="label" data-i18n="options.edge">Edge blend</sp-label>
-                </sp-slider>
-            </div>
-
-            <div class="checks">
-                <sp-checkbox id="use-layer-only" size="s" title="Send only the active layer instead of the visible composite"
-                    data-i18n="options.layerOnly" data-i18n-title="options.layerOnlyTitle">Active layer only</sp-checkbox>
-                <sp-checkbox id="lossless-input" size="s" checked title="PNG instead of JPEG. Areas above 2 MP automatically use JPEG"
-                    data-i18n="options.lossless" data-i18n-title="options.losslessTitle">Lossless input</sp-checkbox>
-                <sp-checkbox id="transparent-bg" size="s" title="background=transparent — OpenAI only"
-                    data-i18n="options.transparent" data-i18n-title="options.transparentTitle">Transparent background</sp-checkbox>
-                <sp-checkbox id="ignore-pixels" size="s" title="Generate from scratch without using the current pixels"
-                    data-i18n="options.ignorePixels" data-i18n-title="options.ignorePixelsTitle">Ignore pixels</sp-checkbox>
-                <sp-checkbox id="live-preview" size="s" checked title="Intermediate frames during generation — OpenAI only"
-                    data-i18n="options.livePreview" data-i18n-title="options.livePreviewTitle">Live preview</sp-checkbox>
-            </div>
+    <div class="group">
+        <div class="group-head">
+            <span class="group-title" data-i18n="field.transport">Network route</span>
+            <span id="net-badge" class="badge hidden"></span>
         </div>
+        <div id="transport-toggle" class="seg" role="group"></div>
+        <p class="hint" data-i18n="transport.hint">If a firewall blocks Photoshop itself, the request can be made by the system curl tool instead.</p>
     </div>
 
-    <div class="section collapsible">
-        <div id="net-header" class="head" role="button" tabindex="0" aria-controls="net-body">
-            <span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"></circle><path d="M3 10h14M10 3c2 2.3 2 11.7 0 14M10 3c-2 2.3-2 11.7 0 14"></path></svg><span data-i18n="field.transport">Network route</span></span>
-            <span class="head-trailing"><span id="net-badge" class="badge hidden"></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
-        </div>
-        <div id="net-body" class="body hidden">
-            <div id="transport-toggle" class="seg" role="group"></div>
-            <p class="hint" data-i18n="transport.hint">If a firewall blocks Photoshop itself, the request can be made by the system curl tool instead.</p>
-        </div>
+    <div class="group">
+        <div class="group-head"><span class="group-title" data-i18n="language.label">Language</span></div>
+        <sp-picker id="language-select" size="s"></sp-picker>
     </div>
 
-    <div class="section collapsible">
-        <div id="ref-header" class="head" role="button" tabindex="0" aria-controls="ref-body">
-            <span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"></rect><circle cx="7" cy="8" r="1.3"></circle><path d="M4.5 14l3.4-3.4 2.6 2 2.3-2.3 2.7 3.7"></path></svg><span data-i18n="refs.title">Reference images</span></span><span class="head-trailing"><span id="ref-count" class="badge hidden"></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
+    <div class="group">
+        <div class="group-head">
+            <span class="group-title" data-i18n="update.title">Updates</span>
+            <span id="app-version" class="version"></span>
         </div>
-        <div id="ref-body" class="body hidden">
-            <p class="hint" data-i18n="refs.hint">Style or product references. Your selected area is always first.</p>
-            <div id="ref-list" class="chips"></div>
-            <div class="row">
-                <sp-button id="add-ref-btn" size="s" data-i18n="refs.add">Add files…</sp-button>
-                <sp-button id="clear-ref-btn" size="s" quiet data-i18n="common.clear">Clear</sp-button>
-            </div>
+        <sp-checkbox id="update-auto" size="s" checked data-i18n="update.auto"
+                     data-i18n-title="update.autoTitle"
+                     title="Once a day ExactFill asks GitHub for the latest release. Nothing else is sent.">Check for updates automatically</sp-checkbox>
+        <div class="btn-row">
+            <sp-button id="update-check" variant="secondary" size="s" data-i18n="update.checkNow">Check now</sp-button>
         </div>
+        <p id="update-status" class="status"></p>
     </div>
 
-    <div class="section collapsible">
-        <div id="cache-header" class="head" role="button" tabindex="0" aria-controls="cache-body">
-            <span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="5.5" rx="6.5" ry="2.5"></ellipse><path d="M3.5 5.5v4c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-4M3.5 9.5v4c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-4"></path></svg><span data-i18n="cache.title">Result cache</span></span><span class="head-trailing"><span id="cache-badge" class="badge hidden"></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
-        </div>
-        <div id="cache-body" class="body hidden">
-            <p class="hint" data-i18n="cache.hint">Recent results are stored locally.</p>
-            <div id="cache-list"></div>
-            <sp-button id="clear-cache-btn" size="s" quiet data-i18n="cache.clear">Clear cache</sp-button>
-        </div>
-    </div>
-
-    <div class="section collapsible">
-        <div id="preset-header" class="head" role="button" tabindex="0" aria-controls="preset-body">
-            <span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h10v13l-5-3-5 3v-13z"></path></svg><span data-i18n="presets.title">Prompt presets</span></span><span class="head-trailing"><span id="preset-count" class="badge hidden"></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></span>
-        </div>
-        <div id="preset-body" class="body hidden">
-            <div id="preset-list"></div>
-            <sp-textfield id="new-preset-name" maxlength="80" placeholder="Name" data-i18n-placeholder="presets.name"></sp-textfield>
-            <sp-textfield id="new-preset-content" maxlength="2000" placeholder="Text appended to the prompt"
-                          data-i18n-placeholder="presets.content"></sp-textfield>
-            <sp-button id="add-preset-btn" size="s" data-i18n="presets.add">Add preset</sp-button>
-        </div>
-    </div>
-
-    <div class="section collapsible">
-        <div id="history-header" class="head" role="button" tabindex="0" aria-controls="history-body"><span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4.8 6.2V3.5M4.8 3.5h2.7M4.8 3.5A7 7 0 1 1 3.3 11M10 6v4l2.7 1.6"></path></svg><span data-i18n="history.title">History</span></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></div>
-        <div id="history-body" class="body hidden"><div id="history-list"></div></div>
-    </div>
-
-    <div class="section collapsible">
+    <div class="section collapsible card">
         <div id="report-header" class="head" role="button" tabindex="0" aria-controls="report-body"><span class="head-label"><svg class="section-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.2 7.3A3.8 3.8 0 0 1 10 4a3.8 3.8 0 0 1 3.8 3.3v5.2a3.8 3.8 0 0 1-7.6 0V7.3zM3.5 9h2.7M13.8 9h2.7M4.5 5.5l2.1 1.2M15.5 5.5l-2.1 1.2M10 4V2.5"></path></svg><span data-i18n="report.title">Report a bug</span></span><svg class="chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 8l3.5 3.5L13.5 8"></path></svg></div>
         <div id="report-body" class="body hidden">
             <p class="hint" data-i18n="report.hint">Describe what happened. ExactFill will open a prefilled GitHub issue.</p>
-            <textarea id="report-summary" maxlength="200" placeholder="Short summary"
-                      data-i18n-placeholder="report.summary"></textarea>
-            <textarea id="report-details" maxlength="2000" placeholder="What happened? What did you expect?"
-                      data-i18n-placeholder="report.details"></textarea>
+            <sp-textfield id="report-summary" maxlength="200" placeholder="Short summary"
+                          data-i18n-placeholder="report.summary"></sp-textfield>
+            <sp-textarea id="report-details" maxlength="2000" placeholder="What happened? What did you expect?"
+                         data-i18n-placeholder="report.details"></sp-textarea>
             <sp-checkbox id="report-diagnostics" size="s" checked
                          data-i18n="report.diagnostics">Include safe diagnostics</sp-checkbox>
-            <sp-button id="report-submit" size="s" data-i18n="report.submit">Open GitHub issue</sp-button>
+            <sp-button id="report-submit" variant="secondary" size="s" data-i18n="report.submit">Open GitHub issue</sp-button>
             <p id="report-status" class="status"></p>
         </div>
     </div>
-    </div>
 
-    <div class="section public-footer">
-        <div class="row footer-actions">
-            <label for="language-select" class="lbl" data-i18n="language.label">Language</label>
-            <select id="language-select" class="language-select">
-                <option value="en">English</option>
-                <option value="uk">Українська</option>
-            </select>
-        </div>
-        <p class="hint privacy-note" data-i18n="privacy.note">Keys stay in Photoshop secure storage.</p>
-        <div class="row footer-actions">
-            <sp-button id="privacy-btn" size="s" quiet data-i18n="privacy.open">Privacy</sp-button>
-            <sp-button id="support-btn" size="s" quiet
-                       data-i18n="support.open">Support ExactFill</sp-button>
-            <sp-button id="signout" size="s" quiet data-i18n="auth.change">Change key</sp-button>
-        </div>
+    <div class="link-row">
+        <div id="privacy-btn" class="link-btn" role="button" tabindex="0" data-i18n="privacy.open">Privacy</div>
+        <div id="support-btn" class="link-btn" role="button" tabindex="0" data-i18n="support.open">Support ExactFill</div>
     </div>
+</section>
+
 </div>
 
 <script src="i18n.js"></script>

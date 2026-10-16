@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **The panel is rebuilt for Photoshop 27.11.** Since that update Photoshop draws plain HTML buttons
+  and text areas as its own native widgets and ignores ExactFill's styling: **Generate** turned grey,
+  the selected quality level looked like the others, and the prompt showed white text on a light grey
+  field. All custom controls are now drawn by ExactFill itself, and the prompt uses Adobe's Spectrum
+  text area, so it follows the Photoshop theme.
+- **Three tabs instead of one long column.** *Create* keeps only what changes the request: provider and
+  model in one row, the prompt, quality, area and edge settings, and **Generate**. *History* holds cost
+  statistics, the result cache and earlier prompts. *Settings* holds the API key, prompt presets,
+  input defaults, network route, language, updates and bug reports. The panel remembers the last tab.
+- Prompt presets and reference images are now chips right under the prompt, so an active preset is
+  always visible. Presets are created and deleted in *Settings*.
+- The area and edge section shows its values in the collapsed header (for example `15% · 16 px`).
+- While a request runs, **Cancel** takes the place of **Generate**.
+- Switching to a provider without a key no longer hides the provider list: the key form appears under
+  it, and you can switch back.
+- The panel no longer waits for the network model list before it draws. When a firewall blocks
+  Photoshop, that list can take 20 s through curl; the built-in list is shown first.
+- **Update check.** Once a day ExactFill asks GitHub for the latest release and shows a banner with a
+  download link when a newer version exists. It can be turned off in *Settings → Updates*. See
+  PRIVACY.md. ExactFill does not install anything by itself.
+- The cache size badge uses KB/MB in every language, and cache rows show the date as well as the time.
+
 ## 1.7.1 — 2026-10-12
 
 - **OpenAI is retiring four image models, and ExactFill now steps around them by itself.** Per

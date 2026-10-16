@@ -24,6 +24,7 @@ port 443 to the provider you use:
 
    OpenAI:  api.openai.com
    Gemini:  generativelanguage.googleapis.com
+   Updates (optional, once a day): api.github.com
 
 The permission in manifest.json only grants ExactFill access inside the UXP
 sandbox; it cannot override Windows Firewall or third-party security software.
@@ -68,6 +69,7 @@ connect on TCP port 443 to the provider you use:
 
    OpenAI:  api.openai.com
    Gemini:  generativelanguage.googleapis.com
+   Updates (optional, once a day): api.github.com
 
 The permission in manifest.json only grants ExactFill access inside the UXP
 sandbox; it cannot override macOS network filters or third-party firewalls.
@@ -103,6 +105,7 @@ TCP-порт 443 до домену потрібного провайдера:
 
    OpenAI:  api.openai.com
    Gemini:  generativelanguage.googleapis.com
+   Оновлення (необов'язково, раз на день): api.github.com
 
 Дозвіл у manifest.json лише відкриває ExactFill доступ усередині UXP-пісочниці;
 він не може обійти Windows Firewall або сторонню захисну програму.
@@ -146,6 +149,7 @@ ExactFill робить прямі HTTPS-запити з Photoshop/UXP. Якщо 
 
    OpenAI:  api.openai.com
    Gemini:  generativelanguage.googleapis.com
+   Оновлення (необов'язково, раз на день): api.github.com
 
 Дозвіл у manifest.json лише відкриває ExactFill доступ усередині UXP-пісочниці;
 він не може обійти мережеві фільтри macOS або сторонній фаєрвол. Не вписуйте

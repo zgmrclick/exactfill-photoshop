@@ -24,6 +24,15 @@ EXCL=(--include 'icons/exactfill.svg' --include 'icons/panel-*.png' --exclude 'i
       --exclude 'scripts' --exclude 'dist' --exclude 'node_modules' --exclude 'docs'
       --exclude 'verify' --exclude 'verify-assumptions.psjs' --exclude '.DS_Store')
 
+# --dev: разом із dev/ — живе перечитування style.css і проба розкладки
+# (dev/live-css.js, див. PLATFORM.md → «UXP UI»). Без прапорця dev/ у Photoshop
+# не їде, і панель не опитує файли щосекунди.
+if [ "$1" = "--dev" ]; then
+    echo "  dev: style.css перечитується наживо, проба — dev/probe.json"
+else
+    EXCL+=(--exclude 'dev')
+fi
+
 if [ -d "$DEST" ] && [ -w "$DEST" ]; then
     rsync -a --delete --delete-excluded "${EXCL[@]}" "$SRC/" "$DEST/"
     echo "✓ Оновлено без пароля: $DEST"

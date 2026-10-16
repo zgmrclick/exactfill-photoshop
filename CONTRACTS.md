@@ -192,16 +192,37 @@ module.exports = {
 - **жодного `saveDebugBlob`** — він намив 3 ГБ у 484 файлах
 - усі `catch` показують користувачу текст помилки; тихого `return null` не має бути ніде
 
-## `index.html` + `style.css` — ПИСАТИ
+## `index.html` + `style.css` — ГОТОВО (перебудовано під PS 27.11)
 
-Одна панель, без вкладок. Елементи:
-промпт (textarea) · провайдер (sp-picker) · модель (sp-picker) · якість (4 кнопки
-low/medium/high/auto) · к-сть варіацій (sp-number-field 1-4) · «лише активний шар» (checkbox) ·
-Generate + спінер · секція пресетів (згортається) · секція історії (згортається) · керування API-ключами.
+Три вкладки (`#tab-*` / `#view-*`, остання запам'ятовується в `LS.tab`):
+- **Створити:** банер оновлення · провайдер + модель в одному рядку · форма ключа (`#auth`, лише коли
+  ключа нема — провайдер лишається видимим) · `#main`: промпт (`sp-textarea`) · чипи пресетів і
+  референсів · якість (сегменти) · «Область і краї» (згортається, підсумок у заголовку) · Generate /
+  Cancel на одному місці · рядок плану · статус · превʼю · Regenerate + Refine (видно завжди, сірі без
+  запуску) · рядок витрат.
+- **Історія:** витрати (сьогодні / 7 днів / усього) · кеш результатів із «Вставити» · промпти ·
+  останні запити (згортається).
+- **Налаштування:** ключ · пресети (створити/видалити) · вхід без втрат, live preview · маршрут мережі ·
+  мова (`sp-picker`) · оновлення · звіт про ваду · приватність, підтримка.
 
-**Викинути:** вкладки Grid і Chat, Refine-prompt, Whole-Image/Gen-Fill, Upscale,
-Reference images, тумблер контексту.
-`style.css` — узяти зі старого й вирізати правила мертвих блоків (з 1600 рядків лишається ~700).
+Контроли — лише `div[role=button]` (через `ui-dom.js`) і Spectrum-віджети; чому — PLATFORM.md → «UXP UI».
+
+## `ui-dom.js`
+
+```
+el(tag, className, text) · clear(node) · fill(node, children)   ← першій дитині клас row-first
+button(node, onClick)        ← div стає кнопкою: клік + Enter/Пробіл, вимкнена не реагує
+setDisabled(node, on)        ← node.disabled + aria-disabled + клас is-disabled
+iconButton({title, onClick}) · textButton({text, title, onClick}) · fillPicker(id, items, value)
+```
+
+## `update-check.js`
+
+```
+check({force, fetchImpl, fallbackFetch, now}) → {version, url, newer, showBanner, checkedAt} | null
+  ← без force: не частіше разу на добу й лише коли LS.updateAuto ≠ 'false'
+dismiss(version) · isAutoEnabled() · setAutoEnabled(on) · compareVersions(a, b) · apiUrl()
+```
 
 ## `manifest.json` — ПИСАТИ
 
@@ -211,7 +232,8 @@ host.app PS, minVersion "25.0.0"      ← doc.selection.bounds/.solid з 25.0
 manifestVersion 5
 requiredPermissions.localFileSystem: "request"
 requiredPermissions.network.domains: ["https://api.openai.com",
-                                      "https://generativelanguage.googleapis.com"]
+                                      "https://generativelanguage.googleapis.com",
+                                      "https://api.github.com"]   ← лише перевірка оновлень
   ← БЕЗ http://localhost:3000 (був у старому без потреби)
 entrypoints: один panel, icons/openai.svg
 ```

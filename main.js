@@ -108,16 +108,19 @@ function setBusy(on) {
     busy = on;
     const btn = $('generate-btn');
     if (btn) {
-        btn.disabled = on;                 // захист від подвійного кліку — у старому його не було
+        dom.setDisabled(btn, on);          // захист від подвійного кліку — у старому його не було
         btn.setAttribute('aria-busy', on ? 'true' : 'false');
+        // Під час запиту на місці «Генерувати» стоїть «Скасувати»: дві великі
+        // кнопки поруч у 230-піксельній панелі — це шум, а дія в цю мить одна.
+        btn.classList.toggle('hidden', on);
     }
     const regen = $('regen-btn');
-    if (regen) regen.disabled = on || !lastRun;
+    if (regen) dom.setDisabled(regen, on || !lastRun);
     const refine = $('refine-btn');
     // Уточнення потребує не лише минулого запуску, а й провайдера, який уміє
     // розмову: у Gemini такого маршруту немає, і кнопка мусить це показувати.
     if (refine) {
-        refine.disabled = on || !canRefine();
+        dom.setDisabled(refine, on || !canRefine());
         /* Хід розмови видно лише тут. Різниця між першим ходом (їдуть пікселі)
            і продовженням (їде id) — це різна ціна й різна поведінка моделі,
            тому вона мусить бути написана, а не вгадуватись. */
@@ -214,14 +217,12 @@ function ensureNumericControl(id, lsKey, values, unit) {
     holder.value = String(initial);
     holder.style.display = 'none';
 
-    for (const v of values) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'seg-btn numeric-seg-btn' + (v === initial ? ' active' : '');
-        btn.textContent = v + unit;
+    values.forEach((v, i) => {
+        const btn = dom.el('div', 'seg-btn numeric-seg-btn' + (v === initial ? ' active' : '') +
+            (i === values.length - 1 ? ' seg-last' : ''), v + unit);
         btn.dataset.value = String(v);
         btn.setAttribute('aria-pressed', v === initial ? 'true' : 'false');
-        btn.addEventListener('click', () => {
+        dom.button(btn, () => {
             holder.value = String(v);
             localStorage.setItem(lsKey, String(v));
             seg.querySelectorAll('.seg-btn').forEach(b => {
@@ -230,60 +231,17 @@ function ensureNumericControl(id, lsKey, values, unit) {
                 b.setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             refreshPlanLine();
+            refreshOptsSummary();
         });
         seg.appendChild(btn);
-    }
+    });
 
     field.append(label, seg, holder);
     el.replaceWith(field);
 }
 
-/**
- * sp-picker у Photoshop не перебудовує закритий trigger після асинхронної
- * заміни options. Тому збираємо весь control поза DOM і підміняємо його вже
- * готовим — разом із value, що збігається з одним із пунктів.
- */
-function fillPicker(id, items, selectedValue) {
-    const old = $(id);
-    if (!old) return null;
-
-    const picker = document.createElement('sp-picker');
-    picker.id = id;
-    for (const attr of ['size', 'class', 'title']) {
-        const value = old.getAttribute(attr);
-        if (value !== null) picker.setAttribute(attr, value);
-    }
-    if (old.disabled) picker.disabled = true;
-    picker.setAttribute('value', selectedValue);
-    const selected = items.find(it => it.value === selectedValue);
-    if (selected) {
-        // UXP іноді лишає trigger порожнім навіть за правильного value.
-        // label/placeholder дають той самий видимий текст як безпечний fallback.
-        picker.setAttribute('label', selected.label);
-        picker.setAttribute('placeholder', selected.label);
-        // «Sunburst» і «Flare» самі по собі нічого не пояснюють, а місця під
-        // окремий підпис у 230-піксельній панелі немає — тому підказка живе в
-        // title пікера. Пункти sp-menu-item власного title в UXP не мають.
-        if (selected.title) picker.setAttribute('title', selected.title);
-    }
-
-    const menu = document.createElement('sp-menu');
-    menu.setAttribute('slot', 'options');
-    for (const it of items) {
-        const item = document.createElement('sp-menu-item');
-        item.setAttribute('value', it.value);
-        item.textContent = it.label;
-        if (it.value === selectedValue) {
-            item.setAttribute('selected', '');
-            item.selected = true;
-        }
-        menu.appendChild(item);
-    }
-    picker.appendChild(menu);
-    old.replaceWith(picker);
-    picker.value = selectedValue;
-    return picker;
-}
+/** Збирає sp-picker поза DOM і підміняє готовим — див. ui-dom.js. */
+const fillPicker = (id, items, selectedValue) => dom.fillPicker(id, items, selectedValue);
 
 function bindModelPicker(picker, items) {
     if (!picker) return;
@@ -322,17 +280,18 @@ function pickSavedModel(list, saved, provider) {
  * кидає), ми не доходили до p.models, тобто вбудований резервний список навіть
  * не питали. Picker лишався БЕЗ ЖОДНОГО пункту, а причина — лише в консолі.
  */
-async function refreshModels() {
+async function refreshModels({ offline = false } = {}) {
     const p = currentProvider();
     const refreshSeq = ++modelRefreshSeq;
 
-    let apiKey = null;
-    try { apiKey = await window.aiAuth.getKey(p.keyName); }
-    catch (e) { console.log('[ui] ключ ще не введено — беру перелік без нього'); }
-
     let list = [];
-    try { list = (await p.models(apiKey)) || []; }
-    catch (e) { console.warn('[ui] перелік моделей не отримано:', e.message); }
+    if (!offline) {
+        let apiKey = null;
+        try { apiKey = await window.aiAuth.getKey(p.keyName); }
+        catch (e) { console.log('[ui] ключ ще не введено — беру перелік без нього'); }
+        try { list = (await p.models(apiKey)) || []; }
+        catch (e) { console.warn('[ui] перелік моделей не отримано:', e.message); }
+    }
 
     // Остання лінія: у провайдерів є вбудований список, який не потребує мережі.
     if (!list.length) {
@@ -418,9 +377,8 @@ function initQuality() {
     group.classList.toggle('seg-wrap', wrap);
 
     list.forEach((q, i) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'seg-btn' + (q === saved ? ' active' : '');
+        const btn = dom.el('div', 'seg-btn' + (q === saved ? ' active' : ''));
+        if (i === list.length - 1) btn.classList.add('seg-last');
         if (wrap) {
             if ((i + 1) % perRow === 0) btn.classList.add('seg-row-end');
             if (i < list.length - (list.length % perRow || perRow)) btn.classList.add('seg-row-top');
@@ -428,7 +386,7 @@ function initQuality() {
         btn.textContent = mainI18n.t(`quality.${q}`);
         btn.dataset.value = q;
         btn.setAttribute('aria-pressed', q === saved ? 'true' : 'false');
-        btn.addEventListener('click', () => {
+        dom.button(btn, () => {
             localStorage.setItem(LS.quality, q);
             group.querySelectorAll('.seg-btn').forEach(b => {
                 const active = b.dataset.value === q;
@@ -458,14 +416,12 @@ function initTransport() {
     httpTransport.setMode(saved);
     group.setAttribute('aria-label', mainI18n.t('field.transport'));
     group.innerHTML = '';
-    for (const value of TRANSPORTS) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'seg-btn' + (value === saved ? ' active' : '');
-        btn.textContent = mainI18n.t(`transport.${value}`);
+    TRANSPORTS.forEach((value, i) => {
+        const btn = dom.el('div', 'seg-btn' + (value === saved ? ' active' : '') +
+            (i === TRANSPORTS.length - 1 ? ' seg-last' : ''), mainI18n.t(`transport.${value}`));
         btn.dataset.value = value;
         btn.setAttribute('aria-pressed', value === saved ? 'true' : 'false');
-        btn.addEventListener('click', () => {
+        dom.button(btn, () => {
             localStorage.setItem(LS.transport, value);
             httpTransport.setMode(value);
             // ручний вибір скидає пам'ять про відмову: інакше 'auto' лишалося б
@@ -480,7 +436,7 @@ function initTransport() {
             if (value !== 'direct') setStatus(mainI18n.t('transport.firstApproval'));
         });
         group.appendChild(btn);
-    }
+    });
     refreshTransportBadge();
 }
 
@@ -695,7 +651,7 @@ function renderUsage() {
 
 function renderRefs() {
     dom.fill($('ref-list'), references.map((r, i) => {
-        const chip = dom.el('span', 'chip', r.name);
+        const chip = dom.el('span', 'chip chip-ref', r.name);
         chip.appendChild(dom.iconButton({
             title: mainI18n.t('common.delete'),
             className: 'chip-x',
@@ -703,7 +659,6 @@ function renderRefs() {
         }));
         return chip;
     }));
-    setBadge('ref-count', references.length ? String(references.length) : '');
 }
 
 async function pickReferences() {
@@ -731,19 +686,33 @@ async function pickReferences() {
 
 /* ── Пресети, історія, кеш ─────────────────────────────────────────────────── */
 
+/**
+ * Пресети в двох місцях: перемикачі-чипи під промптом (увімкнути на цей
+ * запит) і перелік у «Налаштуваннях» (створити, видалити). Раніше обидва
+ * жили в згорнутій секції внизу, і про активний пресет легко було забути —
+ * а він дописується до кожного промпта.
+ */
 function renderPresets() {
-    dom.fill($('preset-list'), presetManager.getAll().map(p => {
-        const cb = dom.el('sp-checkbox', '', p.name);
-        if (p.active) cb.setAttribute('checked', '');
-        cb.addEventListener('change', e => presetManager.toggleActive(p.id, e.target.checked));
+    const all = presetManager.getAll();
+    dom.fill($('preset-chips'), all.map(p => {
+        const chip = dom.el('div', 'chip' + (p.active ? ' on' : ''), p.name);
+        chip.setAttribute('aria-pressed', p.active ? 'true' : 'false');
+        chip.title = String(p.content || p.name).trim().slice(0, 300);
+        return dom.button(chip, () => {
+            presetManager.toggleActive(p.id, !p.active);
+            renderPresets();
+            refreshPlanLine();
+        });
+    }));
+    dom.fill($('preset-list'), all.map(p => {
         const row = dom.el('div', 'preset-row');
-        row.append(cb, dom.iconButton({
+        row.append(dom.el('span', 'preset-name', p.name), dom.iconButton({
             title: mainI18n.t('common.delete'),
-            onClick: () => { presetManager.delete(p.id); renderPresets(); },
+            onClick: () => { presetManager.delete(p.id); renderPresets(); refreshPlanLine(); },
         }));
         return row;
     }));
-    const active = presetManager.getAll().filter(p => p.active).length;
+    const active = all.filter(p => p.active).length;
     setBadge('preset-count', active ? String(active) : '');
 }
 
@@ -763,6 +732,7 @@ function renderHistory() {
                 updateCharCount('prompt-input', 'prompt-count');
             }
             if (h.ctx) { lastRun = { ...h, references: [] }; setBusy(false); }
+            showTab('create');
             refreshPlanLine();
         });
         const row = dom.el('div', 'history-row');
@@ -778,15 +748,19 @@ function renderCache() {
     const entries = cache.list();
     dom.fill($('cache-list'), entries.map(entry => {
         const meta = entry.meta || {};
-        const when = new Date(entry.at).toLocaleTimeString();
+        // Кеш живе днями: сама година без дати не каже, котрий це результат.
+        const at = new Date(entry.at);
+        const when = `${at.toLocaleDateString(mainI18n.dateLocale(), { day: '2-digit', month: '2-digit' })} ` +
+            at.toLocaleTimeString(mainI18n.dateLocale(), { hour: '2-digit', minute: '2-digit' });
         const txt = dom.el('span', 'cache-info',
             `${when} · ${(entry.size / 1024).toFixed(0)} KB · ` +
             `${(meta.prompt || '').slice(0, 40) || mainI18n.t('common.noPrompt')}`);
 
-        const insert = dom.el('button', 'mini-btn', mainI18n.t('cache.insert'));
-        insert.type = 'button';
-        insert.title = mainI18n.t('cache.insertTitle');
-        insert.addEventListener('click', () => reinsert(entry.id));
+        const insert = dom.textButton({
+            text: mainI18n.t('cache.insert'),
+            title: mainI18n.t('cache.insertTitle'),
+            onClick: () => reinsert(entry.id),
+        });
 
         const row = dom.el('div', 'cache-row');
         row.append(txt, insert, dom.iconButton({
@@ -1202,6 +1176,49 @@ async function onGenerate(mode) {
  * ReferenceError у initializeModels обривав ініціалізацію, і разом із ним
  * тихо вмирали refine-пікер та вкладка чату.
  */
+/* ── Вкладки ───────────────────────────────────────────────────────────────── */
+
+/**
+ * Три вкладки замість одного довгого стовпця з восьми секцій. На «Створити»
+ * лишається лише те, що змінює запит; історія й налаштування не відсувають
+ * кнопку «Генерувати» за межі вузької панелі.
+ */
+const TABS = ['create', 'history', 'settings'];
+
+function showTab(name) {
+    const target = TABS.includes(name) ? name : 'create';
+    for (const t of TABS) {
+        const on = t === target;
+        const tab = $(`tab-${t}`), view = $(`view-${t}`);
+        if (tab) {
+            tab.classList.toggle('active', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        }
+        if (view) view.classList.toggle('hidden', !on);
+    }
+    try { localStorage.setItem(LS.tab, target); } catch (e) { /* не критично */ }
+    const scroller = $('panel-scroll');
+    if (scroller) scroller.scrollTop = 0;
+}
+
+function initTabs() {
+    for (const t of TABS) dom.button($(`tab-${t}`), () => showTab(t));
+    // Повертаємось туди, де користувач був; але без ключа — завжди на «Створити»,
+    // бо саме там форма ключа.
+    showTab(localStorage.getItem(LS.tab) || 'create');
+}
+
+/** Підсумок згорнутої секції «Область і краї»: видно, що там вибрано. */
+function refreshOptsSummary() {
+    const out = $('opts-summary');
+    if (!out) return;
+    const s = readSettings();
+    const flags = [s.layerOnly && mainI18n.t('options.layerShort'),
+                   s.transparent && mainI18n.t('options.transparentShort'),
+                   s.ignorePixels && mainI18n.t('options.ignoreShort')].filter(Boolean);
+    out.textContent = [`${s.padPercent}%`, `${s.feather} px`, ...flags].join(' · ');
+}
+
 async function initUI() {
     try {
         const list = providers.list();
@@ -1220,7 +1237,13 @@ async function initUI() {
         });
     } catch (e) { console.error('[ui] провайдери:', e.message); }
 
-    try { await refreshModels(); } catch (e) { console.error('[ui] моделі:', e.message); }
+    /* ⚠️ Спершу вбудований перелік, мережевий — у фоні. Коли фаєрвол ріже сам
+       Photoshop, перелік їде через curl до 14 с (виміряно на PS 27.11), і весь
+       цей час панель стояла напівнамальованою: без маршруту, пресетів і кнопок. */
+    try { await refreshModels({ offline: true }); } catch (e) { console.error('[ui] моделі:', e.message); }
+    const onlineModels = refreshModels()
+        .then(() => { applyProviderCapabilities(); return refreshPlanLine(); })
+        .catch(e => console.error('[ui] моделі з мережі:', e.message));
 
     try { initQuality(); } catch (e) { console.error('[ui] якість:', e.message); }
     try { initTransport(); } catch (e) { console.error('[ui] маршрут мережі:', e.message); }
@@ -1236,6 +1259,7 @@ async function initUI() {
             el.addEventListener('change', () => {
                 localStorage.setItem(key, String(prop === 'checked' ? el.checked : el.value));
                 refreshPlanLine();
+                refreshOptsSummary();
             });
         };
         bind('prompt-input', LS.prompt, '');
@@ -1247,6 +1271,7 @@ async function initUI() {
             if (el) el.addEventListener('input', () => {
                 localStorage.setItem(id === 'context-pad' ? LS.pad : LS.feather, String(el.value));
                 schedulePlanLine();
+                refreshOptsSummary();
             });
         }
         bind('use-layer-only', LS.layerOnly, false, 'checked');
@@ -1280,7 +1305,9 @@ async function initUI() {
     try { await historyManager.load(); renderHistory(); } catch (e) { console.error('[ui] історія:', e.message); }
     try { renderCache(); } catch (e) { console.error('[ui] кеш:', e.message); }
     try { renderRefs(); renderUsage(); } catch (e) { console.error('[ui] статистика:', e.message); }
+    try { setBusy(false); refreshOptsSummary(); } catch (e) { console.error('[ui] кнопки:', e.message); }
     try { await refreshPlanLine(); } catch (e) {}
+    await onlineModels;
 }
 
 /**
@@ -1304,22 +1331,23 @@ function watchSelection() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    // Лише в розробці: у релізному ZIP папки dev/ нема, require кидає — це штатно.
+    try { require('./dev/live-css.js').start().catch(() => {}); } catch (e) { /* реліз */ }
+    try { initTabs(); } catch (e) { console.error('[ui] вкладки:', e.message); }
     initUI();
     watchSelection();
 
-    const btn = $('generate-btn');
-    if (btn) btn.addEventListener('click', () => onGenerate('new'));
-
-    const regen = $('regen-btn');
-    if (regen) regen.addEventListener('click', () => onGenerate('again'));
-
-    const refineBtn = $('refine-btn');
-    if (refineBtn) refineBtn.addEventListener('click', () => onGenerate('refine'));
-
-    const cancel = $('cancel-btn');
-    if (cancel) cancel.addEventListener('click', () => {
+    dom.button($('generate-btn'), () => onGenerate('new'));
+    dom.button($('regen-btn'), () => onGenerate('again'));
+    dom.button($('refine-btn'), () => onGenerate('refine'));
+    dom.button($('cancel-btn'), () => {
         if (abortCtrl) { abortCtrl.abort(); setStatus(mainI18n.t('status.cancelling')); }
     });
+
+    // «Змінити ключ» живе в «Налаштуваннях», а форма ключа — на «Створити».
+    // Обробник самої зміни ставить auth.js; тут лише показуємо, куди дивитись.
+    const signout = $('signout');
+    if (signout) signout.addEventListener('click', () => showTab('create'));
 
     // Esc — скасувати активний запит.
     document.addEventListener('keydown', e => {
@@ -1330,18 +1358,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    const addRef = $('add-ref-btn');
-    if (addRef) addRef.addEventListener('click', pickReferences);
-    const clearRef = $('clear-ref-btn');
-    if (clearRef) clearRef.addEventListener('click', () => { references = []; renderRefs(); refreshPlanLine(); });
+    dom.button($('add-ref-btn'), pickReferences);
 
-    const clearCache = $('clear-cache-btn');
-    if (clearCache) clearCache.addEventListener('click', async () => {
+    dom.button($('clear-cache-btn'), async () => {
         await cache.clear(); renderCache(); setStatus(mainI18n.t('status.cacheCleared'));
     });
 
-    const clearUsage = $('clear-usage-btn');
-    if (clearUsage) clearUsage.addEventListener('click', () => {
+    dom.button($('clear-usage-btn'), () => {
         localStorage.removeItem(LS.usage);
         // Старий безчасовий лічильник більше не читається; очищаємо його разом
         // із новим журналом, якщо він лишився від попередньої версії.
@@ -1364,9 +1387,6 @@ document.addEventListener('DOMContentLoaded', () => {
     // Секції, що згортаються. Підтримуємо мишу й клавіатуру та синхронізуємо
     // aria-expanded — у вузькій панелі це ще й надійне джерело стану шеврона.
     for (const [head, body] of [['opts-header', 'opts-body'], ['usage-header', 'usage-body'],
-                                ['net-header', 'net-body'],
-                                ['ref-header', 'ref-body'], ['cache-header', 'cache-body'],
-                                ['preset-header', 'preset-body'], ['history-header', 'history-body'],
                                 ['report-header', 'report-body']]) {
         const h = $(head), b = $(body);
         if (!h || !b) continue;
@@ -1390,6 +1410,7 @@ document.addEventListener('exactfill:keychange', async () => {
 });
 
 document.addEventListener('exactfill:localechange', () => {
+    refreshOptsSummary();
     initQuality();
     initTransport();
     applyProviderCapabilities();

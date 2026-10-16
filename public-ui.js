@@ -2,6 +2,9 @@
 const publicAppInfo = require('./app-info.js');
 const publicI18n = require('./i18n.js');
 const publicKeys = require('./storage-keys.js').LS;
+const publicDom = require('./ui-dom.js');
+const publicUpdates = require('./update-check.js');
+const publicCurl = require('./providers/curl-transport.js');
 
 function optionalRequire(name) {
     try { return require(name); } catch (e) { return null; }
@@ -108,28 +111,91 @@ async function submitReport() {
     }
 }
 
+/* ── Оновлення ──────────────────────────────────────────────────────────── */
+
+let updateInfo = null;
+
+function renderUpdate() {
+    const banner = document.getElementById('update-banner');
+    const text = document.getElementById('update-text');
+    const dot = document.getElementById('settings-dot');
+    const show = Boolean(updateInfo && updateInfo.showBanner);
+    if (banner) banner.classList.toggle('hidden', !show);
+    if (text && updateInfo) text.textContent = publicI18n.t('update.available', { version: updateInfo.version });
+    if (dot) dot.classList.toggle('hidden', !(updateInfo && updateInfo.newer));
+}
+
+function setUpdateStatus(text) {
+    const el = document.getElementById('update-status');
+    if (el) el.textContent = text || '';
+}
+
+async function runUpdateCheck(force) {
+    if (force) setUpdateStatus(publicI18n.t('update.checking'));
+    try {
+        // Запасний curl — лише для ручної перевірки: фонова не має щодня
+        // запускати системну оболонку (на Windows це ще й вікно консолі).
+        const fallbackFetch = force && publicCurl.getMode() !== 'direct'
+            ? (url, init) => publicCurl.fetchLike(url, init) : null;
+        updateInfo = await publicUpdates.check({ force, fallbackFetch });
+        renderUpdate();
+        if (force && updateInfo) {
+            setUpdateStatus(updateInfo.newer
+                ? publicI18n.t('update.available', { version: updateInfo.version })
+                : publicI18n.t('update.current', { version: publicAppInfo.version }));
+        }
+    } catch (e) {
+        // Автоперевірка мовчить: мережа без GitHub — не привід лякати людину.
+        console.log('[update] перевірка не вдалась:', e?.message || e);
+        if (force) setUpdateStatus(publicI18n.t('update.failed', { error: e?.message || e }));
+    }
+}
+
+async function openRelease() {
+    const url = updateInfo?.url || `${publicAppInfo.repository}/releases/latest`;
+    try { await openExternal(url, publicI18n.t('update.consent')); }
+    catch (e) { setUpdateStatus(publicI18n.t('report.openError', { error: e?.message || e })); }
+}
+
+function initUpdates() {
+    const auto = document.getElementById('update-auto');
+    if (auto) {
+        auto.checked = publicUpdates.isAutoEnabled();
+        if (!auto.checked) auto.removeAttribute('checked');
+        auto.addEventListener('change', () => publicUpdates.setAutoEnabled(auto.checked));
+    }
+    const now = document.getElementById('update-check');
+    if (now) now.addEventListener('click', () => runUpdateCheck(true));
+    publicDom.button(document.getElementById('update-open'), openRelease);
+    publicDom.button(document.getElementById('update-dismiss'), () => {
+        if (updateInfo) publicUpdates.dismiss(updateInfo.version);
+        if (updateInfo) updateInfo = { ...updateInfo, showBanner: false };
+        renderUpdate();
+    });
+    // Не на старті: панель спершу малюється, мережа — потім.
+    setTimeout(() => runUpdateCheck(false), 3000);
+}
+
 if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded', () => {
     const version = document.getElementById('app-version');
     if (version) version.textContent = `v${publicAppInfo.version}`;
 
-    const language = document.getElementById('language-select');
-    if (language) {
-        language.value = publicI18n.getLocale();
-        language.addEventListener('change', () => publicI18n.setLocale(language.value));
-    }
+    // sp-picker, а не <select>: рідний select від PS 27.11 малюється чужим віджетом.
+    const language = publicDom.fillPicker('language-select', [
+        { value: 'en', label: 'English' },
+        { value: 'uk', label: 'Українська' },
+    ], publicI18n.getLocale());
+    if (language) language.addEventListener('change', e => publicI18n.setLocale(e.target.value || language.value));
 
-    const support = document.getElementById('support-btn');
-    if (support) {
-        support.disabled = !publicAppInfo.supportUrl;
-        support.addEventListener('click', async () => {
-            if (!publicAppInfo.supportUrl) return;
-            try { await openExternal(publicAppInfo.supportUrl, publicI18n.t('support.consent')); }
-            catch (e) { setReportStatus(publicI18n.t('report.openError', { error: e?.message || e })); }
-        });
-    }
+    try { initUpdates(); } catch (e) { console.error('[update] панель оновлень:', e?.message || e); }
 
-    const privacy = document.getElementById('privacy-btn');
-    if (privacy) privacy.addEventListener('click', async () => {
+    publicDom.button(document.getElementById('support-btn'), async () => {
+        if (!publicAppInfo.supportUrl) return;
+        try { await openExternal(publicAppInfo.supportUrl, publicI18n.t('support.consent')); }
+        catch (e) { setReportStatus(publicI18n.t('report.openError', { error: e?.message || e })); }
+    });
+
+    publicDom.button(document.getElementById('privacy-btn'), async () => {
         try { await openExternal(publicAppInfo.privacy, publicI18n.t('privacy.consent')); }
         catch (e) { setReportStatus(publicI18n.t('report.openError', { error: e?.message || e })); }
     });
@@ -137,5 +203,7 @@ if (typeof document !== 'undefined') document.addEventListener('DOMContentLoaded
     const report = document.getElementById('report-submit');
     if (report) report.addEventListener('click', submitReport);
 });
+
+if (typeof document !== 'undefined') document.addEventListener('exactfill:localechange', () => renderUpdate());
 
 if (typeof module !== 'undefined') module.exports = { safeDiagnostics, buildReportUrl, submitReport, MAX_REPORT_URL };

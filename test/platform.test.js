@@ -138,7 +138,7 @@ test('кожне поле вводу оголошує maxlength — інакше
     // від повернення бага — цей гейт.
     for (const file of ['index.html', 'test/ui-harness.html']) {
         const html = fs.readFileSync(path.join(ROOT, file), 'utf8');
-        const tags = html.match(/<(?:textarea|sp-textfield)\b[^>]*>/g) || [];
+        const tags = html.match(/<(?:textarea|sp-textfield|sp-textarea)\b[^>]*>/g) || [];
         assert.ok(tags.length, `${file}: полів вводу не знайдено — тест утратив предмет`);
         for (const tag of tags) {
             assert.match(tag, /\smaxlength="\d+"/,
@@ -146,7 +146,7 @@ test('кожне поле вводу оголошує maxlength — інакше
         }
         // rows= в UXP не діє взагалі (офіційний перелік відомих проблем):
         // висоту задає лише CSS, а атрибут у розмітці вводив би в оману
-        assert.doesNotMatch(html, /<textarea[^>]*\srows=/, `${file}: rows у UXP нічого не робить`);
+        assert.doesNotMatch(html, /<(?:sp-)?textarea[^>]*\srows=/, `${file}: rows у UXP нічого не робить`);
     }
     // нову межу видно користувачеві, а не лише коду
     const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
@@ -190,9 +190,16 @@ test('panel has an owned vertical scroll region and accessible disclosures', () 
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
     const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
-    assert.match(html, /id="main" class="panel-scroll hidden"/);
+    // вкладки нерухомі, скролить один регіон під ними
+    assert.match(html, /<nav class="tabs" role="tablist">/);
+    assert.match(html, /id="panel-scroll" class="panel-scroll"/);
     assert.match(css, /\.panel-scroll\s*\{[^}]*overflow-y:\s*auto/s);
     assert.match(css, /body\s*\{[^}]*overflow:\s*hidden/s);
+    for (const tab of ['create', 'history', 'settings']) {
+        assert.match(html, new RegExp(`id="tab-${tab}" class="tab[^"]*" role="tab" tabindex="0" aria-controls="view-${tab}"`));
+        assert.match(html, new RegExp(`id="view-${tab}" class="view`));
+    }
+    assert.match(main, /setAttribute\('aria-selected'/);
     assert.match(html, /role="button" tabindex="0" aria-controls="opts-body"/);
     assert.match(main, /setAttribute\('aria-expanded'/);
     assert.match(main, /e\.key === 'Enter' \|\| e\.key === ' '/);
@@ -200,18 +207,29 @@ test('panel has an owned vertical scroll region and accessible disclosures', () 
 
 test('critical panel controls use deterministic UXP-safe markup', () => {
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-    const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+    // коментарі в CSS пояснюють заборони словами — їх не перевіряємо
+    const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
-    assert.match(html, /id="generate-btn" type="button" class="action-btn primary-btn/);
-    assert.match(html, /id="plan-card" class="plan-card dim"/);
-    assert.match(html, /class="advanced-stack"/);
+    /* ⚠️ Від Photoshop 27.11 UXP малює рідні button і textarea своїми віджетами
+       й ігнорує background/border: «Генерувати» ставала сірою, активний рівень
+       якості не відрізнявся від решти, текст промпта був білим на світлому.
+       Власні контроли — лише div[role=button] і Spectrum-віджети. */
+    const runtime = [html, main, fs.readFileSync(path.join(ROOT, 'ui-dom.js'), 'utf8'),
+                     fs.readFileSync(path.join(ROOT, 'public-ui.js'), 'utf8')].join('\n')
+        .replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    assert.doesNotMatch(runtime, /<button\b|<textarea\b|<select\b/, 'рідний button/textarea/select у розмітці');
+    assert.doesNotMatch(runtime, /createElement\('button'\)|el\('button'/, 'рідний button із JS');
+    assert.match(html, /id="generate-btn" class="btn btn-primary" role="button" tabindex="0"/);
+    assert.match(html, /<sp-textarea id="prompt-input" maxlength="\d+"/);
+    assert.match(html, /id="plan-card" class="plan dim"/);
     assert.match(html, /<svg class="chevron"/);
     assert.doesNotMatch(html, /prompt\.shortcut|⌘\/Ctrl/);
     assert.doesNotMatch(css, /\.shortcut\s*\{/);
     assert.doesNotMatch(main, /metaKey|ctrlKey/);
-    assert.match(css, /\.control-grid\s*\{[^}]*display:\s*flex/s);
-    assert.doesNotMatch(css, /\.control-grid\s*\{[^}]*display:\s*grid/s);
+    assert.match(css, /\.model-row\s*\{[^}]*display:\s*flex/s);
+    assert.doesNotMatch(css, /display:\s*grid/);
     assert.doesNotMatch(css, /\.chevron\s*\{[^}]*border-(?:right|bottom):/s);
+    assert.doesNotMatch(css, /:empty|:nth-child|:first-child|:last-child/, 'UXP ці псевдокласи не тримає — класи ставить JS');
 });
 
 test('macOS development deploy excludes non-runtime content', () => {
