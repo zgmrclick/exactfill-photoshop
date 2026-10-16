@@ -118,6 +118,16 @@
 - Код виходу — з `-w "%{http_code} %{exitcode}"` у файл (після `start /b` коду нема). curl exit 6 —
   адресу не визначено (свіжий блок фаєрвола), 7 — відкинуто, 28 — таймаут або фаєрвол ще питає.
   Фаєрвол без рішення (LuLu-алерт) дає **зависання**, не відмову — 20 с ≠ блок; повторити після правила.
+- ⚠️ **DNS-застрягання (macOS, виміряно 2026-10-16, PS 27.11 + LuLu):** заблокований DNS-запит
+  Photoshop до хоста висить у mDNSResponder ~30 с і закінчується відмовою, а **однакові запити
+  зливаються** — curl-фолбек (і навіть curl з термінала) у це вікно чекає разом із ним: `Resolving timed
+  out after 20005 milliseconds`, сокетів нема, `dig` (в обхід mDNSResponder) резолвить. З теплим кешем той
+  самий curl — 200 за 0,4 с. Симптом у лозі: `spawned rc=0` без `[curl] ←`. Тому: (1) `decideRoute` на
+  macOS перед preflight робить **DNS-прогрів** — фоновий `dscacheutil -q host` через місток (лише резолв,
+  без з'єднання — фаєрвол не питає про новий процес; ~0,6 с раз на сесію); Photoshop бере ім'я з кешу, блок
+  спрацьовує на connect, preflight падає швидко. (2) `connect-timeout` 10 с і до 3 повторів curl при збої
+  **резолву** (exit 6 або 28 «Resolving») — повтор безпечний і для POST; страхує ручну перевірку оновлень
+  і протухлий TTL. Не плутати з «curl не стартує»: спершу `pgrep -x curl` і `lsof -p` під час запиту.
 - Windows: `curl.exe` штатно є, Defender `AllowOutbound` → без діалогу. ⚠️ Кодова сторінка 866 —
   робочі файли лише в ASCII-шляху (`%PROGRAMDATA%\ExactFill`); у cmd фон — `start /b ""`.
   **Паритет Windows не заявляти**, доки не перевірено в справжньому Photoshop на Windows.
@@ -202,3 +212,8 @@
   відновлення у `finally`; свої документи закривати `DONOTSAVECHANGES`. Форма `do javascript file` — 8800.
 - Після деплою — новий `UXPLogs_*.log`: без `SyntaxError|ReferenceError|TypeError`. Метрика вставки —
   `report.residual` = 0.
+- Завдання curl зсередини: файли живуть у `getTemporaryFolder()` (macOS:
+  `$TMPDIR/Adobe/UXP/PluginsStorage/PHSP/27/External/ai-image-ps/PluginData/exactfill-*`) і зникають
+  у `finally`. Щоб побачити `.code` після прибирання — **hardlink** (`ln`) під час запиту; `.cfg` не
+  копіювати (там ключ). Мережевий стан дочірнього curl — `lsof -nP -a -p <pid> -i`. Перевіряти з
+  **холодним** DNS-кешем (TTL імені ≤5 хв; `dig` показує залишок): теплий кеш ховає застрягання.

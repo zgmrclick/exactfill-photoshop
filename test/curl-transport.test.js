@@ -202,3 +202,65 @@ test('команду для shell збирає та сама функція, я�
     assert.equal(typeof t.buildCommand, 'undefined',
         'buildCommand видалено: одна реалізація — одне місце для помилки');
 });
+
+/* ── DNS-застрягання на macOS (2026-10-16, PS 27.11) ───────────────────────
+ *
+ * Фаєрвол ріже Photoshop → його DNS-запит застрягає в mDNSResponder ~30 с, а
+ * однакові запити зливаються: curl-фолбек чекав разом із ним («Resolving timed
+ * out after 20005 milliseconds»), хоча з теплим кешем давав 200 за 0,4 с.
+ */
+
+test('DNS-прогрів лише резолвить ім\'я, а не відкриває з\'єднання', () => {
+    const jsx = t.buildWarmDnsJsx({ host: 'generativelanguage.googleapis.com', doneFile: "/tmp/it's.done" });
+    assert.match(jsx, /\/usr\/bin\/dscacheutil -q host -a name /, 'системний резолвер — той самий кеш, що в Photoshop');
+    assert.doesNotMatch(jsx, /curl/, 'жодного з\'єднання: фаєрвол не має питати про новий процес');
+    assert.ok(jsx.includes(JSON.stringify(t.shellQuote('darwin', "/tmp/it's.done"))),
+        'шлях маркера лапкує shellQuote, а не друга реалізація');
+    assert.match(jsx, /&";/, 'у фоні: синхронний app.system заблокував би Photoshop на час резолву');
+    assert.match(jsx, /indexOf\("Windows"\) < 0/, 'на Windows прогріву немає (вікно консолі, явище не спостерігали)');
+    assert.doesNotMatch(jsx, /[^\x00-\x7F]/);
+    assert.doesNotMatch(jsx, /\b(?:let|const)\s|=>|\bJSON\b/, 'ExtendScript is ES3');
+    assert.throws(() => t.buildWarmDnsJsx({ host: "x'; rm -rf ~", doneFile: '/tmp/a' }), /hostname/);
+});
+
+test('повторюється лише збій резолву — запит, що вже пішов, не дублюється', () => {
+    const real = t.parseWriteOut('curl: (28) Resolving timed out after 20005 milliseconds\n000 28');
+    assert.equal(t.isResolveFailure(real), true, 'саме цей рядок був у бою');
+    assert.equal(t.isResolveFailure(t.parseWriteOut("curl: (6) Could not resolve host: x\n000 6")), true);
+    assert.equal(t.isResolveFailure(t.parseWriteOut('curl: (28) Operation timed out after 300000 ms\n000 28')), false,
+        'таймаут уже відправленого запиту (генерація) повтор не виправдовує');
+    assert.equal(t.isResolveFailure(t.parseWriteOut('000 7')), false);
+    assert.equal(t.isResolveFailure(t.parseWriteOut('200 0')), false);
+    assert.equal(t.isResolveFailure(null), false);
+    assert.ok(t.RESOLVE_RETRIES >= 1 && t.RESOLVE_RETRIES <= 5);
+});
+
+test('резолв обмежено connect-timeout, щоб повтор устиг у бюджет запиту', () => {
+    const cfg = t.buildCurlConfig({ url: 'https://x/y', outFile: '/o', headerFile: '/h', timeoutSec: 20 });
+    const connect = Number(cfg.match(/^connect-timeout = (\d+)$/m)[1]);
+    assert.ok(connect <= t.CONNECT_TIMEOUT_SEC && connect < 20,
+        'з connect = max-time перелік моделей (20 с) не мав би часу на жоден повтор');
+    const tiny = t.buildCurlConfig({ url: 'https://x/y', outFile: '/o', headerFile: '/h', timeoutSec: 3 });
+    assert.match(tiny, /^connect-timeout = 3$/m, 'connect-timeout не довший за max-time');
+});
+
+test('прогрів і повтор стоять на бойовому шляху, а не лише в тестах', () => {
+    // ⚠️ Клас «тест зелений на тому, чого в бою немає» (PLATFORM.md): чисті
+    // функції вище нічого не варті, якщо decideRoute/curlFetch їх не кличуть.
+    const route = slice('async function decideRoute', 'function active()');
+    const warmAt = route.indexOf('warmDns(origin)');
+    assert.ok(warmAt > 0, 'decideRoute мусить прогріти DNS');
+    assert.ok(warmAt < route.indexOf('doFetch(origin'),
+        'прогрів — ДО першого запиту Photoshop, інакше застряглий запит уже в mDNSResponder');
+
+    const warm = slice('async function warmDns', 'async function runJsx');
+    assert.match(warm, /buildWarmDnsJsx\(/, 'warmDns пише саме тестований скрипт');
+    assert.match(warm, /runJsx\(/);
+    assert.match(warm, /finally[\s\S]{0,80}removeQuietly\(created\)/, 'файли прогріву прибираються');
+
+    const job = slice('async function curlFetch', 'async function fetchLike');
+    assert.match(job, /isResolveFailure\(code\)[\s\S]{0,400}writeText\(files\.code, ''\)[\s\S]{0,200}spawn\(\)/,
+        'повтор: очистити .code (інакше пулінг перечитає старий код) і перезапустити тим самим spawn()');
+    assert.match(job, /const spawn = async[\s\S]{0,80}runJsx\(files\.jsx\)/,
+        'перший запуск і повтор — одна функція');
+});
