@@ -160,6 +160,20 @@ test('позначки не прочитано — запит не йде, лю�
     assert.match(run, /alert\.markupFailed[\s\S]{0,200}return null;/);
     assert.match(run, /if \(!payload\) \{[^}]*return; \}/);
     const cap = fs.readFileSync(path.join(__dirname, '..', 'capture.js'), 'utf8');
-    assert.match(cap, /return await captureMarkupViaDuplicate\(ctx\)/,
+    assert.match(cap, /return await captureMarkupViaDuplicate\(ctx[,)]/,
         'прямий getPixels відмовив — мусить бути запасний шлях через копію');
+});
+
+test('кадр для позначок зменшується в межу пікселів зі збереженням пропорцій', () => {
+    const { fitPixels } = require('../geometry.js');
+    const MAX = 2048 * 2048;
+    assert.equal(fitPixels(1000, 800, MAX), null, 'малий кадр не чіпаємо');
+    // реальний випадок 2026-11-30: 7093×4734 → 400 «at most 16,777,216 pixels»
+    const f = fitPixels(7093, 4734, MAX);
+    assert.ok(f.w * f.h <= MAX, `${f.w}×${f.h}`);
+    assert.ok(f.w * f.h > MAX * 0.99, 'не різати більше, ніж треба');
+    assert.ok(Math.abs(f.w / f.h - 7093 / 4734) < 0.002, 'пропорції');
+    assert.ok(7093 * 4734 > 16777216 && f.w * f.h <= 16777216);
+    const thin = fitPixels(100000, 100, MAX);
+    assert.ok(thin.w >= 1 && thin.h >= 1 && thin.w * thin.h <= MAX);
 });

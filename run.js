@@ -12,6 +12,9 @@
 
 const { app, core } = require('photoshop');
 
+/** Найбільший кадр запиту з позначками — див. capturePayload. */
+const MARKUP_MAX_PX = 2048 * 2048;
+
 const geometry       = require('./geometry.js');
 const place          = require('./place.js');
 const capture        = require('./capture.js');
@@ -189,11 +192,17 @@ async function capturePayload({ s, provider, model, ctx, target }) {
        мовчки йшов без них (2026-11-30, 16-бітний документ): людина малювала
        стрілки, платила, а модель їх не бачила, і причина була лише в лозі. */
     const markupLayer = markupLayerFor(app.activeDocument, provider, model, s);
+    /* ⚠️ OpenAI: «Markup edits support at most 16,777,216 pixels per image»
+       (400, виміряно 2026-11-30 на кадрі 7093×4734). Беремо 4 МП, а не ліміт:
+       модель однаково малює ~1–4 МП, а 16 МП — це 12+ МБ через мобільний
+       інтернет і ризик перевищити 20 МБ data URL. Вхід і позначки зменшуються
+       до ОДНОГО розміру — інакше OpenAI відхилить markup. */
+    const outSize = markupLayer ? geometry.fitPixels(ctx.w, ctx.h, MARKUP_MAX_PX) : null;
     let markup = null;
     if (markupLayer) {
         setStatus(mainI18n.t('status.capturingMarkup'));
         const docMode = String(app.activeDocument.mode);
-        const got = await core.executeAsModal(() => capture.captureMarkup(ctx, markupLayer.id, docMode),
+        const got = await core.executeAsModal(() => capture.captureMarkup(ctx, markupLayer.id, docMode, outSize),
             { commandName: mainI18n.t('command.capture') });
         if (got.reason) {
             console.warn('[main] позначки не прочитано:', got.reason);
@@ -203,6 +212,7 @@ async function capturePayload({ s, provider, model, ctx, target }) {
             return null;
         }
         markup = got.blob;
+        if (outSize) console.log(`[main] кадр ${ctx.w}×${ctx.h} зменшено до ${outSize.w}×${outSize.h} (ліміт markup)`);
         console.log(`[main] позначки «${markupLayer.name}»: ` +
                     `${got.painted >= 0 ? `${got.painted} пікс.` : 'PNG від Photoshop'}, ` +
                     `${(markup.size / 1024).toFixed(1)} КБ`);
@@ -217,7 +227,7 @@ async function capturePayload({ s, provider, model, ctx, target }) {
         setStatus(mainI18n.t('status.capturing'));
         cap = await core.executeAsModal(
             () => capture.captureRegion(ctx, s.layerOnly, s.lossless, wantMask,
-                                     { hideMarkup: Boolean(markupLayer) }),
+                                     { hideMarkup: Boolean(markupLayer), outSize: markup ? outSize : null }),
             { commandName: mainI18n.t('command.capture') });
         console.log(`[main] захоплено: ${cap.docMode} ${cap.bpc}біт` +
                     `${cap.viaDuplicate ? ' (через дублікат)' : ''}` +

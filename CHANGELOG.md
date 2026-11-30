@@ -17,7 +17,9 @@
   image. With markup there is no mask, because OpenAI does not accept both. The plan card says
   "with your markup layer". If the markup cannot be read, ExactFill now stops before the request
   and says why, instead of sending it without markup. In 16-bit documents the layer is read through
-  a temporary 8-bit copy (Photoshop refuses to read it directly).
+  a temporary 8-bit copy (Photoshop refuses to read it directly). OpenAI accepts markup edits up to
+  16.7 MP per image, so with markup the area is sent scaled down to at most 4 MP (the result is still
+  placed at full size); smaller areas are sent as they are.
 - **Gemini refusals explain themselves.** "Gemini blocked the request: OTHER" now adds what usually
   causes it (a real person's face, a logo, a prompt that changes a person) and what to try. The same
   for safety, prohibited content and copyright stops.

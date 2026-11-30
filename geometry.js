@@ -268,7 +268,21 @@ function planRequest(caps, target, quality = 'medium') {
     return { quality };
 }
 
+/**
+ * Розмір, до якого зменшити кадр, щоб він умістився в maxPx; null — якщо вже вміщується.
+ * Пропорції зберігаються, сторони цілі й ≥1, добуток ніколи не перевищує maxPx.
+ */
+function fitPixels(w, h, maxPx) {
+    if (!(w > 0 && h > 0) || w * h <= maxPx) return null;
+    const k = Math.sqrt(maxPx / (w * h));
+    let fw = Math.max(1, Math.floor(w * k));
+    let fh = Math.max(1, Math.floor(h * k));
+    while (fw * fh > maxPx) { if (fw >= fh) fw--; else fh--; }
+    return { w: fw, h: fh };
+}
+
 module.exports = {
+    fitPixels,
     unwrap,
     QUALITY_LADDER,
     coerceQuality,

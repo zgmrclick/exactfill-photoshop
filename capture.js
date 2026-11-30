@@ -153,7 +153,7 @@ async function captureDirect(bounds, useLayerOnly, lossless) {
  * Шлях через дублікат: конвертуємо КОПІЮ, зберігаємо JPEG, копію закриваємо.
  * imaging тут не задіяний узагалі, тому CMYK не має де впасти.
  */
-async function captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup = false) {
+async function captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup = false, outSize = null) {
     const doc = app.activeDocument;
     let dup = null;
     let file = null;
@@ -205,6 +205,7 @@ async function captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup = 
             left: bounds.left, top: bounds.top,
             right: bounds.right, bottom: bounds.bottom,
         });
+        if (outSize) await resizeDup(dup, outSize);
 
         const folder = await uxpStorage.localFileSystem.getTemporaryFolder();
         // PNG пише сам Photoshop — наш кодер тут не задіяний, тому поріг
@@ -246,7 +247,7 @@ async function captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup = 
  * @returns {Promise<{blob:Blob, docMode:string, bpc:number, viaDuplicate:boolean, lossless:boolean}>}
  */
 async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
-                             requirePng = false, { hideMarkup = false } = {}) {
+                             requirePng = false, { hideMarkup = false, outSize = null } = {}) {
     const doc = app.activeDocument;
     if (!doc) throw new Error(captureI18n.t('capture.noDocument'));
 
@@ -275,7 +276,7 @@ async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
                     'через дублікат документа');
     }
 
-    if (!viaDuplicateOnly && !hideMarkup && isSafeMode(docMode)) {
+    if (!viaDuplicateOnly && !hideMarkup && !outSize && isSafeMode(docMode)) {
         try {
             const blob = await captureDirect(bounds, useLayerOnly, lossless);
             return { blob, docMode, bpc, viaDuplicate: false, lossless };
@@ -287,7 +288,7 @@ async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
         }
     }
 
-    const blob = await captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup);
+    const blob = await captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup, outSize);
     return { blob, docMode, bpc, viaDuplicate: true, lossless };
 }
 
@@ -456,7 +457,27 @@ const markupResult = (out, w, h) => {
  * На копії вже 8 біт RGB, тож getPixels працює; якщо ні — PNG пише Photoshop
  * (прозорість зберігається, бо фон сховано), а перевіряємо лише розмір.
  */
-async function captureMarkupViaDuplicate(ctx) {
+/**
+ * Зменшує КОПІЮ документа до точного розміру в пікселях. Вхід і позначки
+ * мусять мати однаковий розмір (вимога OpenAI до markup), тому обидва шляхи
+ * кличуть саме цю функцію з тим самим outSize.
+ */
+async function resizeDup(dup, outSize) {
+    await batchPlay([{
+        _obj: 'imageSize',
+        _target: [{ _ref: 'document', _id: dup.id }],
+        width: { _unit: 'pixelsUnit', _value: outSize.w },
+        height: { _unit: 'pixelsUnit', _value: outSize.h },
+        constrainProportions: false,
+        interfaceIconFrameDimmed: { _enum: 'interpolationType', _value: 'bicubicSharper' },
+        _options: { dialogOptions: 'dontDisplay' },
+    }], {});
+    if (dup.width !== outSize.w || dup.height !== outSize.h) {
+        throw new Error(`копія ${dup.width}×${dup.height}, а просили ${outSize.w}×${outSize.h}`);
+    }
+}
+
+async function captureMarkupViaDuplicate(ctx, outSize = null) {
     const doc = app.activeDocument;
     let dup = null, file = null;
     try {
@@ -482,10 +503,12 @@ async function captureMarkupViaDuplicate(ctx) {
                 _options: { dialogOptions: 'dontDisplay' } }], {});
         }
         await dup.crop({ left: ctx.left, top: ctx.top, right: ctx.right, bottom: ctx.bottom });
+        if (outSize) await resizeDup(dup, outSize);
 
-        const frame = { left: 0, top: 0, right: ctx.w, bottom: ctx.h, w: ctx.w, h: ctx.h };
+        const W = outSize ? outSize.w : ctx.w, H = outSize ? outSize.h : ctx.h;
+        const frame = { left: 0, top: 0, right: W, bottom: H, w: W, h: H };
         try {
-            return markupResult(await readMarkupPixels(frame, frame, keep.id), ctx.w, ctx.h);
+            return markupResult(await readMarkupPixels(frame, frame, keep.id), W, H);
         } catch (e) {
             console.warn(`[capture] getPixels позначок і на копії не вдався (${e.message}) — PNG пише Photoshop`);
         }
@@ -494,8 +517,8 @@ async function captureMarkupViaDuplicate(ctx) {
         await dup.saveAs.png(file, { compression: 6, interlaced: false }, true);
         const bytes = new Uint8Array(await file.read({ format: uxpStorage.formats.binary }));
         const size = readPngSize(bytes);
-        if (size.w !== ctx.w || size.h !== ctx.h) {
-            return { blob: null, painted: 0, reason: `PNG позначок ${size.w}×${size.h}, а кадр ${ctx.w}×${ctx.h}` };
+        if (size.w !== W || size.h !== H) {
+            return { blob: null, painted: 0, reason: `PNG позначок ${size.w}×${size.h}, а кадр ${W}×${H}` };
         }
         // кількість намальованих пікселів тут невідома — PNG не розпаковуємо
         return { blob: new Blob([bytes], { type: 'image/png' }), painted: -1, reason: '' };
@@ -516,8 +539,9 @@ async function captureMarkupViaDuplicate(ctx) {
  *
  * @returns {Promise<{blob: Blob|null, painted: number, reason: string}>}
  */
-async function captureMarkup(ctx, layerId, docMode) {
-    if (isSafeMode(docMode)) {
+async function captureMarkup(ctx, layerId, docMode, outSize = null) {
+    // Зменшення вміє лише копія: getPixels віддав би повний розмір.
+    if (isSafeMode(docMode) && !outSize) {
         try {
             const out = await readMarkupPixels(ctx, ctx, layerId);
             // «нічого не намальовано» — це відповідь, а не збій: копія не допоможе
@@ -527,7 +551,7 @@ async function captureMarkup(ctx, layerId, docMode) {
         }
     }
     try {
-        return await captureMarkupViaDuplicate(ctx);
+        return await captureMarkupViaDuplicate(ctx, outSize);
     } catch (e) {
         return { blob: null, painted: 0, reason: `позначки через копію: ${e.message}` };
     }
