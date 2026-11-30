@@ -15,7 +15,9 @@
   sends the drawing to OpenAI as a separate transparent image (the API's new `markup` field) with
   GPT Image 2.5 and 2.6. The model sees where to change, and the arrows do not end up in the input
   image. With markup there is no mask, because OpenAI does not accept both. The plan card says
-  "with your markup layer". Not yet checked against the live API.
+  "with your markup layer". If the markup cannot be read, ExactFill now stops before the request
+  and says why, instead of sending it without markup. In 16-bit documents the layer is read through
+  a temporary 8-bit copy (Photoshop refuses to read it directly).
 - **Gemini refusals explain themselves.** "Gemini blocked the request: OTHER" now adds what usually
   causes it (a real person's face, a logo, a prompt that changes a person) and what to try. The same
   for safety, prohibited content and copyright stops.

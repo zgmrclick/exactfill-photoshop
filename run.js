@@ -183,8 +183,11 @@ async function resolveRegion(reuse, doc, padPercent) {
 /** Захоплення пікселів плюс маска запиту — те, що піде в тіло запиту. */
 async function capturePayload({ s, provider, model, ctx, target }) {
     /* Позначки читаємо ПЕРШИМИ: від них залежить, чи буде маска (разом їх не
-       можна), а від маски — формат входу. Не вдалось прочитати позначки —
-       запит іде як раніше, з маскою, а шар позначок у вхід однаково не потрапить. */
+       можна), а від маски — формат входу.
+
+       ⚠️ Не вдалось прочитати позначки — ЗУПИНЯЄМОСЬ до запиту. Раніше запит
+       мовчки йшов без них (2026-11-30, 16-бітний документ): людина малювала
+       стрілки, платила, а модель їх не бачила, і причина була лише в лозі. */
     const markupLayer = markupLayerFor(app.activeDocument, provider, model, s);
     let markup = null;
     if (markupLayer) {
@@ -192,12 +195,17 @@ async function capturePayload({ s, provider, model, ctx, target }) {
         const docMode = String(app.activeDocument.mode);
         const got = await core.executeAsModal(() => capture.captureMarkup(ctx, markupLayer.id, docMode),
             { commandName: mainI18n.t('command.capture') });
-        if (got.reason) console.warn('[main] позначок не буде:', got.reason);
-        else {
-            markup = got.blob;
-            console.log(`[main] позначки «${markupLayer.name}»: ${got.painted} пікс., ` +
-                        `${(markup.size / 1024).toFixed(1)} КБ`);
+        if (got.reason) {
+            console.warn('[main] позначки не прочитано:', got.reason);
+            await core.showAlert(mainI18n.t('alert.markupFailed', {
+                layer: markupLayer.name, reason: got.reason,
+            }));
+            return null;
         }
+        markup = got.blob;
+        console.log(`[main] позначки «${markupLayer.name}»: ` +
+                    `${got.painted >= 0 ? `${got.painted} пікс.` : 'PNG від Photoshop'}, ` +
+                    `${(markup.size / 1024).toFixed(1)} КБ`);
     }
 
     /* Рішення про маску ухвалюємо ДО захоплення: OpenAI вимагає, щоб вхід і
@@ -318,6 +326,7 @@ async function onGenerate(mode) {
 
             /* 3. Пікселі й маска — документ користувача не змінюється */
             const payload = await capturePayload({ s, provider, model, ctx, target });
+            if (!payload) { setStatus(mainI18n.t('status.markupStopped')); return; }
             input = payload.input;
 
             /* 4. Генерація — поза модальним контекстом, щоб Photoshop не блокувався */

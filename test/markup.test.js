@@ -149,3 +149,17 @@ test('з позначками маски немає, без них — як ра
     assert.equal(withMarkup.withMarkup, true);
     assert.equal(withMarkup.lossless, false, 'без маски PNG не обовʼязковий');
 });
+
+test('позначки не прочитано — запит не йде, людина бачить причину', () => {
+    /* ⚠️ Виміряно 2026-11-30: у 16-бітному документі getPixels шару впав, і
+       запит мовчки пішов без позначок — гроші списано, стрілок модель не бачила.
+       Гейт текстовий: шлях потребує Photoshop, якого стенд не має. */
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const run = fs.readFileSync(path.join(__dirname, '..', 'run.js'), 'utf8');
+    assert.match(run, /alert\.markupFailed[\s\S]{0,200}return null;/);
+    assert.match(run, /if \(!payload\) \{[^}]*return; \}/);
+    const cap = fs.readFileSync(path.join(__dirname, '..', 'capture.js'), 'utf8');
+    assert.match(cap, /return await captureMarkupViaDuplicate\(ctx\)/,
+        'прямий getPixels відмовив — мусить бути запасний шлях через копію');
+});

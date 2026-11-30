@@ -27,8 +27,8 @@ const { batchPlay } = require('photoshop').action;
 const uxpStorage = require('uxp').storage;
 
 const { withPixels } = require('./place.js');
-const { buildRectMaskPng, buildShapeMaskPng, encodePng } = require('./png.js');
-const { isolateLayerTree, hideMarkupLayers } = require('./layer-tree.js');
+const { buildRectMaskPng, buildShapeMaskPng, encodePng, readPngSize } = require('./png.js');
+const { isolateLayerTree, hideMarkupLayers, findMarkupLayer } = require('./layer-tree.js');
 const captureI18n = require('./i18n.js');
 
 /** Режими, які imaging API обслуговує безпечно. Решта — через дублікат. */
@@ -420,40 +420,116 @@ function composeMarkupRgba({ ctx, box, width, height, comps, raw }) {
     return { rgba, painted, reason: '' };
 }
 
+/** Пікселі шару позначок через getPixels → результат composeMarkupRgba. */
+async function readMarkupPixels(frame, ctxForCompose, layerId) {
+    return withPixels({
+        layerID: layerId,
+        sourceBounds: { left: frame.left, top: frame.top, right: frame.right, bottom: frame.bottom },
+        colorSpace: 'RGB',
+        colorProfile: 'sRGB IEC61966-2.1',
+        componentSize: 8,
+        applyAlpha: false,
+    }, async (d, res) => {
+        const box = (res && res.sourceBounds) || frame;
+        return composeMarkupRgba({
+            ctx: ctxForCompose, box, width: d.width, height: d.height,
+            comps: d.components, raw: await d.getData(),
+        });
+    });
+}
+
+const markupResult = (out, w, h) => {
+    if (out.reason) return { blob: null, painted: out.painted, reason: out.reason };
+    const png = encodePng(out.rgba, w, h, 4);
+    return { blob: new Blob([png], { type: 'image/png' }), painted: out.painted, reason: '' };
+};
+
+/**
+ * Позначки через ДУБЛІКАТ: копію зводимо до 8 біт RGB, обрізаємо до ctx і
+ * лишаємо видимою тільки гілку шару позначок.
+ *
+ * ⚠️ ЧОМУ ЦЕЙ ШЛЯХ ІСНУЄ (виміряно 2026-11-30, PS 27.11): getPixels з layerID
+ * у 16-бітному RGB-документі кинув «Photoshop Error. Code: -32005» (текст —
+ * чужий, про «Кисть»). Та сама регресія, що й componentSize:8 у 16 біт для
+ * композиту. Запит тоді пішов без позначок, а людина про це не дізналась.
+ *
+ * На копії вже 8 біт RGB, тож getPixels працює; якщо ні — PNG пише Photoshop
+ * (прозорість зберігається, бо фон сховано), а перевіряємо лише розмір.
+ */
+async function captureMarkupViaDuplicate(ctx) {
+    const doc = app.activeDocument;
+    let dup = null, file = null;
+    try {
+        dup = await doc.duplicate();
+        if (!app.activeDocument || app.activeDocument.id !== dup.id) {
+            throw new Error(captureI18n.t('capture.copyInactive'));
+        }
+        // id шарів на копії не гарантовано ті самі — шукаємо за назвою знову
+        const keep = findMarkupLayer(dup.layers);
+        if (!keep) return { blob: null, painted: 0, reason: 'на копії документа шару позначок не знайдено' };
+        if (!isolateLayerTree(dup.layers, keep.id)) {
+            return { blob: null, painted: 0, reason: 'шар позначок не вдалось відокремити на копії' };
+        }
+        const onDup = [{ _ref: 'document', _id: dup.id }];
+        if (!isSafeMode(dup.mode)) {
+            await batchPlay([{
+                _obj: 'convertMode', _target: onDup, to: { _class: 'RGBColorMode' },
+                merge: false, flatten: false, _options: { dialogOptions: 'dontDisplay' },
+            }], {});
+        }
+        if (dup.bitsPerChannel !== 8) {
+            await batchPlay([{ _obj: 'convertMode', _target: onDup, depth: 8,
+                _options: { dialogOptions: 'dontDisplay' } }], {});
+        }
+        await dup.crop({ left: ctx.left, top: ctx.top, right: ctx.right, bottom: ctx.bottom });
+
+        const frame = { left: 0, top: 0, right: ctx.w, bottom: ctx.h, w: ctx.w, h: ctx.h };
+        try {
+            return markupResult(await readMarkupPixels(frame, frame, keep.id), ctx.w, ctx.h);
+        } catch (e) {
+            console.warn(`[capture] getPixels позначок і на копії не вдався (${e.message}) — PNG пише Photoshop`);
+        }
+        const folder = await uxpStorage.localFileSystem.getTemporaryFolder();
+        file = await folder.createFile(`markup_${Date.now()}.png`, { overwrite: true });
+        await dup.saveAs.png(file, { compression: 6, interlaced: false }, true);
+        const bytes = new Uint8Array(await file.read({ format: uxpStorage.formats.binary }));
+        const size = readPngSize(bytes);
+        if (size.w !== ctx.w || size.h !== ctx.h) {
+            return { blob: null, painted: 0, reason: `PNG позначок ${size.w}×${size.h}, а кадр ${ctx.w}×${ctx.h}` };
+        }
+        // кількість намальованих пікселів тут невідома — PNG не розпаковуємо
+        return { blob: new Blob([bytes], { type: 'image/png' }), painted: -1, reason: '' };
+    } finally {
+        if (dup) { try { await dup.closeWithoutSaving(); } catch (e) {
+            console.error('[capture] копія документа не закрилась:', e.message);
+        } }
+        if (file) { try { await file.delete(); } catch (e) {} }
+    }
+}
+
 /**
  * Позначки з шару → прозорий PNG розміру ctx, або null із причиною.
  * Викликати ВСЕРЕДИНІ core.executeAsModal.
  *
- * Лише RGB/Grayscale/Lab: getPixels у CMYK валить Photoshop (див. вгорі).
- * Немає позначок — запит іде як раніше, з маскою. Деградація, не поломка.
+ * Спершу прямо (RGB/Grayscale/Lab, документ не змінюється). Прямий шлях
+ * відмовив або режим інший (CMYK, 16 біт) — через дублікат.
  *
  * @returns {Promise<{blob: Blob|null, painted: number, reason: string}>}
  */
 async function captureMarkup(ctx, layerId, docMode) {
-    if (!isSafeMode(docMode)) {
-        return { blob: null, painted: 0, reason: `${docMode}: getPixels поза RGB/Grayscale/Lab не чіпаємо` };
+    if (isSafeMode(docMode)) {
+        try {
+            const out = await readMarkupPixels(ctx, ctx, layerId);
+            // «нічого не намальовано» — це відповідь, а не збій: копія не допоможе
+            return markupResult(out, ctx.w, ctx.h);
+        } catch (e) {
+            console.warn(`[capture] getPixels шару позначок: ${e.message} — читаю через копію`);
+        }
     }
     try {
-        return await withPixels({
-            layerID: layerId,
-            sourceBounds: { left: ctx.left, top: ctx.top, right: ctx.right, bottom: ctx.bottom },
-            colorSpace: 'RGB',
-            colorProfile: 'sRGB IEC61966-2.1',
-            componentSize: 8,
-            applyAlpha: false,
-        }, async (d, res) => {
-            const box = (res && res.sourceBounds) || ctx;
-            const out = composeMarkupRgba({
-                ctx, box, width: d.width, height: d.height,
-                comps: d.components, raw: await d.getData(),
-            });
-            if (out.reason) return { blob: null, painted: out.painted, reason: out.reason };
-            const png = encodePng(out.rgba, ctx.w, ctx.h, 4);
-            return { blob: new Blob([png], { type: 'image/png' }), painted: out.painted, reason: '' };
-        });
+        return await captureMarkupViaDuplicate(ctx);
     } catch (e) {
-        // Шар поза кадром getPixels відхиляє — це те саме, що «порожньо».
-        return { blob: null, painted: 0, reason: `getPixels шару позначок: ${e.message}` };
+        return { blob: null, painted: 0, reason: `позначки через копію: ${e.message}` };
     }
 }
 
