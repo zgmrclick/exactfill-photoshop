@@ -131,7 +131,7 @@ test('a request mask is never paired with a non-PNG input', () => {
     assert.match(capture, /const lossless = wantLossless \|\| requirePng;/);
     assert.doesNotMatch(capture, /\blossless = false\b/,
         'поріг не має права скасовувати вибір формату');
-    assert.match(capture, /const viaDuplicateOnly = lossless && w \* h > LOSSLESS_MAX_PX;/);
+    assert.match(capture, /const viaDuplicateOnly = lossless && outPx > LOSSLESS_MAX_PX;/);
     // маска — RGBA (тип 6), як у прикладі документації
     assert.match(png, /encodePng\(px, width, height, 4\)/);
 });

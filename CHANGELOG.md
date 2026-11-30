@@ -20,6 +20,9 @@
   a temporary 8-bit copy (Photoshop refuses to read it directly). OpenAI accepts markup edits up to
   16.7 MP per image, so with markup the area is sent scaled down to at most 4 MP (the result is still
   placed at full size); smaller areas are sent as they are.
+- **The image no longer jumps when you press Generate on 16-bit documents.** ExactFill used to read
+  16-bit pixels through a temporary copy of the document, and Photoshop briefly switched to that copy's
+  tab. Now it reads them directly; the copy remains only as a fallback (CMYK, 32-bit, large lossless input).
 - **Gemini refusals explain themselves.** "Gemini blocked the request: OTHER" now adds what usually
   causes it (a real person's face, a logo, a prompt that changes a person) and what to try. The same
   for safety, prohibited content and copyright stops.

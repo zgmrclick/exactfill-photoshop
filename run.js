@@ -226,8 +226,10 @@ async function capturePayload({ s, provider, model, ctx, target }) {
     if (!s.ignorePixels) {
         setStatus(mainI18n.t('status.capturing'));
         cap = await core.executeAsModal(
-            () => capture.captureRegion(ctx, s.layerOnly, s.lossless, wantMask,
-                                     { hideMarkup: Boolean(markupLayer), outSize: markup ? outSize : null }),
+            exec => capture.captureRegion(ctx, s.layerOnly, s.lossless, wantMask, {
+                hideMarkup: Boolean(markupLayer), outSize: markup ? outSize : null,
+                hostControl: exec && exec.hostControl,
+            }),
             { commandName: mainI18n.t('command.capture') });
         console.log(`[main] захоплено: ${cap.docMode} ${cap.bpc}біт` +
                     `${cap.viaDuplicate ? ' (через дублікат)' : ''}` +

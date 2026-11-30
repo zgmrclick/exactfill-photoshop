@@ -128,8 +128,62 @@ async function imageDataToPngBlob(imageData) {
     return new Blob([png], { type: 'image/png' });
 }
 
-/** Прямий шлях — документ не змінюється жодним чином. */
-async function captureDirect(bounds, useLayerOnly, lossless) {
+/** 16 біт на канал? У UXP bitsPerChannel — і число, і рядок «bitDepth16». */
+const is16bit = bpc => /16/.test(String(bpc));
+
+/**
+ * Будь-які пікселі getPixels → 8-бітний RGB (3 канали) без альфи.
+ *
+ * ⚠️ 16 біт у Photoshop — це діапазон 0..32768, а НЕ 0..65535. Старий баг
+ * «удвічі темніше» був саме з `>> 8` на цьому діапазоні. Тут ділимо на 32768
+ * явно; гейт — test/capture-pixels.test.js.
+ * Чиста функція: перевіряється в node.
+ */
+function toRgb8(raw, comps, max = 255) {
+    const count = Math.floor(raw.length / comps);
+    const rgb = new Uint8Array(count * 3);
+    const k = 255 / max;
+    const q = v => {
+        const x = Math.round(v * k);
+        return x < 0 ? 0 : x > 255 ? 255 : x;
+    };
+    for (let i = 0; i < count; i++) {
+        const si = i * comps;
+        if (comps >= 3) {
+            rgb[i * 3] = q(raw[si]); rgb[i * 3 + 1] = q(raw[si + 1]); rgb[i * 3 + 2] = q(raw[si + 2]);
+        } else {
+            const v = q(raw[si]);
+            rgb[i * 3] = v; rgb[i * 3 + 1] = v; rgb[i * 3 + 2] = v;
+        }
+    }
+    return rgb;
+}
+
+async function rgbToJpegBlob(rgb, width, height) {
+    const temp = await imaging.createImageDataFromBuffer(rgb, {
+        width, height, components: 3, componentSize: 8, colorSpace: 'RGB', chunky: true,
+    });
+    try {
+        const encoded = await imaging.encodeImageData({ imageData: temp });
+        const bytes = encoded instanceof Uint8Array ? encoded : Uint8Array.from(encoded);
+        return new Blob([bytes], { type: 'image/jpeg' });
+    } finally {
+        try { temp.dispose(); } catch (e) {}
+    }
+}
+
+/**
+ * Прямий шлях — без копії документа, тому екран не перемикається.
+ *
+ * ⚠️ 16-БІТНІ ДОКУМЕНТИ (2026-11-30): componentSize:8 із 16 біт кидає
+ * «Code: -1» (регресія з PS 26.3), тому раніше вони ЗАВЖДИ йшли через
+ * дублікат — і кожна генерація на мить відкривала нову вкладку: «картинка
+ * скаче». Тепер просимо рідні 16 біт і зводимо до 8 самі (toRgb8).
+ *
+ * outSize — зменшення силами Photoshop (targetSize), а не нашим JS.
+ */
+async function captureDirect(bounds, useLayerOnly, lossless, { bpc = 8, outSize = null } = {}) {
+    const cs = is16bit(bpc) ? 16 : 8;
     const params = {
         sourceBounds: {
             left: bounds.left, top: bounds.top,
@@ -140,13 +194,23 @@ async function captureDirect(bounds, useLayerOnly, lossless) {
         // без явного профілю конверсія недетермінована — відомий симптом
         // «black or negative type of image colors»
         colorProfile: 'sRGB IEC61966-2.1',
-        componentSize: 8,
+        componentSize: cs,
     };
+    if (outSize) params.targetSize = { width: outSize.w, height: outSize.h };
     if (useLayerOnly) {
         const layer = app.activeDocument.activeLayers[0];
         if (layer) params.layerID = layer.id;
     }
-    return withPixels(params, lossless ? imageDataToPngBlob : imageDataToJpegBlob);
+    return withPixels(params, async d => {
+        if (outSize && (d.width !== outSize.w || d.height !== outSize.h)) {
+            // Вхід і позначки мусять бути одного розміру — інакше OpenAI відмовить.
+            throw new Error(`targetSize дав ${d.width}×${d.height}, а просили ${outSize.w}×${outSize.h}`);
+        }
+        if (cs === 8) return lossless ? imageDataToPngBlob(d) : imageDataToJpegBlob(d);
+        const rgb = toRgb8(await d.getData(), d.components, 32768);
+        if (!lossless) return rgbToJpegBlob(rgb, d.width, d.height);
+        return new Blob([encodePng(rgb, d.width, d.height, 3)], { type: 'image/png' });
+    });
 }
 
 /**
@@ -247,7 +311,8 @@ async function captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup = 
  * @returns {Promise<{blob:Blob, docMode:string, bpc:number, viaDuplicate:boolean, lossless:boolean}>}
  */
 async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
-                             requirePng = false, { hideMarkup = false, outSize = null } = {}) {
+                             requirePng = false,
+                             { hideMarkup = false, outSize = null, hostControl = null } = {}) {
     const doc = app.activeDocument;
     if (!doc) throw new Error(captureI18n.t('capture.noDocument'));
 
@@ -269,22 +334,35 @@ async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
        перемикач працював чи ні залежно від зовсім іншого налаштування (відсотка
        контексту). Тепер поріг не скасовує вибір користувача, а лише перемикає
        ВИКОНАВЦЯ: вище нього PNG пише Photoshop через дублікат документа. */
-    const viaDuplicateOnly = lossless && w * h > LOSSLESS_MAX_PX;
+    const outPx = outSize ? outSize.w * outSize.h : w * h;
+    const viaDuplicateOnly = lossless && outPx > LOSSLESS_MAX_PX;
     if (viaDuplicateOnly) {
-        console.log(`[capture] ${w}×${h} = ${(w * h / 1e6).toFixed(1)} МП — вище порогу ` +
+        console.log(`[capture] ${w}×${h} = ${(outPx / 1e6).toFixed(1)} МП — вище порогу ` +
                     `${LOSSLESS_MAX_PX / 1e6} МП для власного кодера: PNG пише Photoshop ` +
                     'через дублікат документа');
     }
 
-    if (!viaDuplicateOnly && !hideMarkup && !outSize && isSafeMode(docMode)) {
+    /* Шари позначок ховаємо на ОРИГІНАЛІ, але під suspendHistory і з відкатом
+       (resumeHistory(…, false)): документ повертається точно в той стан, історія
+       не отримує запису. Без hostControl такої гарантії нема — тоді копія. */
+    const canHide = !hideMarkup || Boolean(hostControl);
+    if (!viaDuplicateOnly && canHide && isSafeMode(docMode)) {
+        let suspension = null;
         try {
-            const blob = await captureDirect(bounds, useLayerOnly, lossless);
+            if (hideMarkup) {
+                suspension = await hostControl.suspendHistory({ documentID: doc.id, name: 'ExactFill' });
+                const n = hideMarkupLayers(doc.layers);
+                console.log(`[capture] шарів позначок тимчасово сховано: ${n} (з відкатом)`);
+            }
+            const blob = await captureDirect(bounds, useLayerOnly, lossless, { bpc, outSize });
             return { blob, docMode, bpc, viaDuplicate: false, lossless };
         } catch (e) {
-            // Відома регресія: componentSize:8 із 16-бітного документа кидає
-            // «Photoshop Error. Code: -1» починаючи з PS 26.3 (у 25.0 працювало).
-            // Вручну 16→8 НЕ конвертуємо — саме там був баг подвійного затемнення.
             console.warn(`[capture] прямий шлях не вдався (${e.message}) — через дублікат`);
+        } finally {
+            if (suspension) {
+                try { await hostControl.resumeHistory(suspension, false); }
+                catch (e) { console.error('[capture] відкат схованих позначок не вдався:', e.message); }
+            }
         }
     }
 
@@ -395,46 +473,61 @@ function maskForRequest({ ctx, target, feather = 0, input, shape = null }) {
  *          comps:number, raw:ArrayLike<number>}} p
  * @returns {{rgba: Uint8Array, painted: number, reason: string}}
  */
-function composeMarkupRgba({ ctx, box, width, height, comps, raw }) {
-    const rgba = new Uint8Array(ctx.w * ctx.h * 4);   // усе прозоре
+function composeMarkupRgba({ ctx, box, width, height, comps, raw, max = 255, out = null }) {
+    /* out — розмір, у який зменшити (ліміт пікселів markup). Кадр ctx на повну
+       роздільність не створюємо: 7093×4734 RGBA — це 134 МБ. Кожен піксель шару
+       одразу лягає в зменшену клітинку; лишається найнепрозоріший. */
+    const W = out ? out.w : ctx.w, H = out ? out.h : ctx.h;
+    const kx = W / ctx.w, ky = H / ctx.h;
+    const rgba = new Uint8Array(W * H * 4);   // усе прозоре
     if (comps !== 4) {
         // Шар без альфи (фон) — суцільний: OpenAI вимагає прозорі пікселі.
         return { rgba, painted: 0, reason: `шар без прозорості (${comps} канали)` };
     }
+    const k = 255 / max;
     const dx = box.left - ctx.left, dy = box.top - ctx.top;
     let painted = 0;
     for (let y = 0; y < height; y++) {
-        const ty = y + dy;
-        if (ty < 0 || ty >= ctx.h) continue;
+        const cy = y + dy;
+        if (cy < 0 || cy >= ctx.h) continue;
+        const ty = out ? Math.min(H - 1, Math.floor(cy * ky)) : cy;
         for (let x = 0; x < width; x++) {
-            const tx = x + dx;
-            if (tx < 0 || tx >= ctx.w) continue;
-            const si = (y * width + x) * 4, ti = (ty * ctx.w + tx) * 4;
-            const a = raw[si + 3];
+            const cx = x + dx;
+            if (cx < 0 || cx >= ctx.w) continue;
+            const si = (y * width + x) * 4;
+            const a = Math.min(255, Math.round(raw[si + 3] * k));
             if (!a) continue;
-            rgba[ti] = raw[si]; rgba[ti + 1] = raw[si + 1]; rgba[ti + 2] = raw[si + 2]; rgba[ti + 3] = a;
-            painted++;
+            const tx = out ? Math.min(W - 1, Math.floor(cx * kx)) : cx;
+            const ti = (ty * W + tx) * 4;
+            if (a <= rgba[ti + 3]) continue;
+            if (!rgba[ti + 3]) painted++;
+            rgba[ti] = Math.min(255, Math.round(raw[si] * k));
+            rgba[ti + 1] = Math.min(255, Math.round(raw[si + 1] * k));
+            rgba[ti + 2] = Math.min(255, Math.round(raw[si + 2] * k));
+            rgba[ti + 3] = a;
         }
     }
     if (!painted) return { rgba, painted, reason: 'у кадрі на шарі позначок нічого не намальовано' };
-    if (painted === ctx.w * ctx.h) return { rgba, painted, reason: 'шар позначок зафарбовує весь кадр' };
+    if (painted === W * H) return { rgba, painted, reason: 'шар позначок зафарбовує весь кадр' };
     return { rgba, painted, reason: '' };
 }
 
 /** Пікселі шару позначок через getPixels → результат composeMarkupRgba. */
-async function readMarkupPixels(frame, ctxForCompose, layerId) {
+async function readMarkupPixels(frame, ctxForCompose, layerId, { bpc = 8, out = null } = {}) {
+    const cs = is16bit(bpc) ? 16 : 8;
     return withPixels({
         layerID: layerId,
         sourceBounds: { left: frame.left, top: frame.top, right: frame.right, bottom: frame.bottom },
         colorSpace: 'RGB',
         colorProfile: 'sRGB IEC61966-2.1',
-        componentSize: 8,
+        // componentSize:8 із 16 біт — «Code: -32005» (2026-11-30); просимо рідні
+        componentSize: cs,
         applyAlpha: false,
     }, async (d, res) => {
         const box = (res && res.sourceBounds) || frame;
         return composeMarkupRgba({
             ctx: ctxForCompose, box, width: d.width, height: d.height,
-            comps: d.components, raw: await d.getData(),
+            comps: d.components, raw: await d.getData(), max: cs === 16 ? 32768 : 255, out,
         });
     });
 }
@@ -540,12 +633,12 @@ async function captureMarkupViaDuplicate(ctx, outSize = null) {
  * @returns {Promise<{blob: Blob|null, painted: number, reason: string}>}
  */
 async function captureMarkup(ctx, layerId, docMode, outSize = null) {
-    // Зменшення вміє лише копія: getPixels віддав би повний розмір.
-    if (isSafeMode(docMode) && !outSize) {
+    if (isSafeMode(docMode)) {
         try {
-            const out = await readMarkupPixels(ctx, ctx, layerId);
+            const bpc = app.activeDocument.bitsPerChannel;
+            const out = await readMarkupPixels(ctx, ctx, layerId, { bpc, out: outSize });
             // «нічого не намальовано» — це відповідь, а не збій: копія не допоможе
-            return markupResult(out, ctx.w, ctx.h);
+            return markupResult(out, outSize ? outSize.w : ctx.w, outSize ? outSize.h : ctx.h);
         } catch (e) {
             console.warn(`[capture] getPixels шару позначок: ${e.message} — читаю через копію`);
         }
@@ -558,4 +651,4 @@ async function captureMarkup(ctx, layerId, docMode, outSize = null) {
 }
 
 module.exports = { captureRegion, buildRectMaskPng, maskForRequest, selectionShape,
-                   captureMarkup, composeMarkupRgba, isSafeMode, LOSSLESS_MAX_PX };
+                   captureMarkup, composeMarkupRgba, toRgb8, isSafeMode, LOSSLESS_MAX_PX };
