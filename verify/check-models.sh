@@ -35,7 +35,7 @@ for M in gpt-image-2 zzz-model-that-cannot-exist; do
 done
 echo
 echo "    те, заради чого все:"
-for M in gpt-image-2.5-sunburst gpt-image-2.5-flare; do
+for M in gpt-image-2.6-sunburst gpt-image-2.6-flare gpt-image-2.5-sunburst gpt-image-2.5-flare; do
     printf '      %-30s ' "$M"
     curl --config "$CFG" -H 'Content-Type: application/json' -w '\n%{http_code}' \
         -d "{\"model\":\"$M\",\"prompt\":\"x\",\"size\":\"1x1\"}" \
@@ -54,5 +54,14 @@ echo
 echo "=== 3. Чи приймає sunburst quality=max і довільний розмір (ПЛАТНО, ~1 запит) ==="
 curl --config "$CFG" -H 'Content-Type: application/json' \
   -d '{"model":"gpt-image-2.5-sunburst","prompt":"a plain grey square","size":"1024x1024","quality":"max","n":1}' \
+  https://api.openai.com/v1/images/generations \
+  | python3 "$HERE/check-models.py" generation
+
+echo
+echo "=== 4. Чи приймає 2.6 рівні xhigh/max (ПЛАТНО, ~1 запит на мінімальній якості) ==="
+echo "    Документація (2026-11-30) називає xhigh/max лише для 2.5; у плагіні 2.6 має"
+echo "    класичні рівні. Якщо тут 200 — додати Q_EXTENDED у caps 2.6 (providers/openai.js)."
+curl --config "$CFG" -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-image-2.6-flare","prompt":"a plain grey square","size":"1024x1024","quality":"xhigh","n":1}' \
   https://api.openai.com/v1/images/generations \
   | python3 "$HERE/check-models.py" generation

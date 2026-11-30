@@ -17,7 +17,7 @@
  *  хибний, а на quality=high preferLarge свідомо брав найбільший кандидат.
  * ========================================================================== */
 
-const { buildMultipart, request, requestStream, withRetry, HttpError } = require('./http.js');
+const { buildMultipart, blobToBase64, request, requestStream, withRetry, HttpError } = require('./http.js');
 const openAiI18n = require('../i18n.js');
 const { mimeOfB64 } = require('../png.js');
 
@@ -85,10 +85,17 @@ const caps = (geometry, extra) => ({ ...geometry, ...extra });
  * це офіційні ідентифікатори, які користувач бачить у панелі OpenAI.
  */
 const MODELS = [
+    // 2.6 (2026-11-04): xhigh/max документація називає лише для 2.5. Невідомий
+    // рівень = HTTP 400 після того, як людина вже чекала, тому до живого виміру
+    // (verify/check-models.sh --paid) 2.6 отримує класичні рівні.
+    { id: 'gpt-image-2.6-sunburst', label: 'GPT Image 2.6 Sunburst', hintKey: 'model.sunburst26',
+      caps: caps(ARBITRARY, { qualities: Q_CLASSIC, inputFidelity: false, markup: true }) },
+    { id: 'gpt-image-2.6-flare',    label: 'GPT Image 2.6 Flare',    hintKey: 'model.flare26',
+      caps: caps(ARBITRARY, { qualities: Q_CLASSIC, inputFidelity: false, markup: true }) },
     { id: 'gpt-image-2.5-sunburst', label: 'GPT Image 2.5 Sunburst', hintKey: 'model.sunburst',
-      caps: caps(ARBITRARY, { qualities: Q_EXTENDED, inputFidelity: false }) },
+      caps: caps(ARBITRARY, { qualities: Q_EXTENDED, inputFidelity: false, markup: true }) },
     { id: 'gpt-image-2.5-flare',    label: 'GPT Image 2.5 Flare',    hintKey: 'model.flare',
-      caps: caps(ARBITRARY, { qualities: Q_EXTENDED, inputFidelity: false }) },
+      caps: caps(ARBITRARY, { qualities: Q_EXTENDED, inputFidelity: false, markup: true }) },
     { id: 'gpt-image-2',            label: 'GPT Image 2',
       caps: caps(ARBITRARY, { qualities: Q_CLASSIC,  inputFidelity: false }) },
     { id: 'gpt-image-1.5',          label: 'GPT Image 1.5',
@@ -118,10 +125,13 @@ const UNKNOWN_CAPS = caps(FIXED, { qualities: Q_CLASSIC, inputFidelity: false })
  * ціль); вона тут, щоб її не додали назад до вимкнення.
  */
 const RETIRED = new Map([
-    ['gpt-image-1',          { shutdown: '2026-10-23', replacement: 'gpt-image-2.5-sunburst' }],
-    ['gpt-image-1.5',        { shutdown: '2026-12-01', replacement: 'gpt-image-2.5-sunburst' }],
-    ['gpt-image-1-mini',     { shutdown: '2026-12-01', replacement: 'gpt-image-2.5-flare' }],
-    ['chatgpt-image-latest', { shutdown: '2026-12-01', replacement: 'gpt-image-2.5-sunburst' }],
+    // Звірено 2026-11-30 з developers.openai.com/api/docs/deprecations:
+    // заміною там тепер названо 2.6 (sunburst або flare), а не 2.5.
+    ['gpt-image-1',          { shutdown: '2026-10-23', replacement: 'gpt-image-2.6-sunburst' }],
+    ['gpt-image-1.5',        { shutdown: '2026-12-01', replacement: 'gpt-image-2.6-sunburst' }],
+    ['gpt-image-1-mini',     { shutdown: '2026-12-01', replacement: 'gpt-image-2.6-flare' }],
+    ['chatgpt-image-latest', { shutdown: '2026-12-01', replacement: 'gpt-image-2.6-sunburst' }],
+    ['gpt-image-2',          { shutdown: '2027-02-10', replacement: 'gpt-image-2.6-sunburst' }],
 ]);
 
 /** Дата вимкнення й заміна, або null для моделі без оголошеного вимкнення. */
@@ -339,6 +349,73 @@ async function editImage({ apiKey, model, prompt, imageBlob, maskBlob, reference
     return { images: extractImages(json, 1), usage: json.usage || null };
 }
 
+/* ── Позначки (markup): JSON-форма /v1/images/edits ────────────────────────── *
+ * OpenAI (2026-11): `markup` — прозорий PNG поверх ПЕРШОГО зображення, де
+ * людина намалювала, що й де змінити. Довідник API описує його лише в
+ * JSON-тілі: `markup: { image_url | file_id }`, зображення — `images: [{…}]`.
+ * Тому з позначками запит іде JSON, а не multipart, і картинки — data URL.
+ *
+ * Обмеження з довідника:
+ *   • markup мусить мати ТОЙ САМИЙ розмір, що й перше зображення, і містити
+ *     прозорі пікселі (обидва гарантує capture.composeMarkupRgba);
+ *   • разом із `mask` не можна — тому run.js маску тоді не будує;
+ *   • data URL ≤ 20 971 520 символів.
+ * Що 2.6 приймає markup, довідник прямо не каже (пише «GPT Image 2.5»); анонс
+ * 2.6 від OpenAI позначки згадує. Живий запит — verify/check-models.sh.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+const DATA_URL_MAX = 20971520;
+
+const dataUrl = (b64, mime) => `data:${mime};base64,${b64}`;
+
+/** Тіло JSON-запиту з позначками. Чисте: на вході вже base64, тому тест без мережі. */
+function markupEditPayload({ model, prompt, images, markup, plan, background, stream }) {
+    for (const u of images.concat(markup)) {
+        if (u.length > DATA_URL_MAX) {
+            throw new HttpError(0, openAiI18n.t('provider.openaiTooLarge', {
+                mb: (u.length / 1048576).toFixed(1),
+            }));
+        }
+    }
+    const payload = {
+        model, prompt,
+        images: images.map(image_url => ({ image_url })),
+        markup: { image_url: markup },
+        output_format: OUTPUT_FORMAT,
+    };
+    if (plan && plan.size) payload.size = plan.size;
+    if (plan && plan.quality && plan.quality !== 'auto') payload.quality = plan.quality;
+    if (background) payload.background = background;
+    if (stream) {
+        payload.stream = true;
+        payload.partial_images = PARTIAL_IMAGES;
+    }
+    return payload;
+}
+
+async function editWithMarkup({ apiKey, model, prompt, imageBlob, markupBlob, references,
+                                plan, background, signal, onPartial }) {
+    const blobs = [imageBlob].concat(references || []).filter(Boolean);
+    const images = [];
+    for (const b of blobs) images.push(dataUrl(await blobToBase64(b), b.type || 'image/png'));
+    const markup = dataUrl(await blobToBase64(markupBlob), 'image/png');
+
+    const body = JSON.stringify(markupEditPayload({
+        model, prompt, images, markup, plan, background, stream: !!onPartial,
+    }));
+    const headers = { ...authHeader(apiKey), 'Content-Type': 'application/json' };
+    const url = `${BASE}images/edits`;
+    if (onPartial) {
+        return readImageStream({
+            url, headers, body, signal, onPartial,
+            partialType: 'image_edit.partial_image',
+            completedType: 'image_edit.completed',
+        });
+    }
+    const json = await request(url, { method: 'POST', headers, body, signal });
+    return { images: extractImages(json, 1), usage: json.usage || null };
+}
+
 /* ── Уточнення: /v1/responses з інструментом image_generation ──────────────── *
  * ⚠️ НЕ заміна images/edits, а доповнення. Головний шлях лишається головним: він
  * знає наші моделі поіменно, розширені рівні якості (xhigh/max) і дає usage, з
@@ -539,7 +616,7 @@ async function generateFresh({ apiKey, model, prompt, plan, background, signal, 
  * usage приходить від самого API (input_tokens / output_tokens / image_tokens),
  * а usage.js оцінює USD за версіонованою таблицею офіційних тарифів.
  */
-async function generate({ apiKey, model, prompt, imageBlob, maskBlob, references,
+async function generate({ apiKey, model, prompt, imageBlob, maskBlob, markupBlob, references,
                           plan, background, ignorePixels, signal, onPartial, onProgress }) {
     if (!apiKey) throw new Error(openAiI18n.t('provider.noKey', { provider: 'OpenAI' }));
     if (!prompt || !prompt.trim()) throw new Error(openAiI18n.t('provider.emptyPrompt'));
@@ -555,14 +632,21 @@ async function generate({ apiKey, model, prompt, imageBlob, maskBlob, references
 
     if (onProgress) onProgress(openAiI18n.t('provider.generating'));
     const useEdit = imageBlob && !ignorePixels;
+    // Позначки — лише там, де модель їх оголосила; інакше запит як раніше.
+    const useMarkup = Boolean(useEdit && markupBlob && capsFor(model).markup);
     // «модель не бачить виділену область» діагностується лише цим рядком:
     // без нього неможливо відрізнити редагування від генерації з нуля
     console.log(`[openai] ${useEdit ? 'images/edits' : 'images/generations (БЕЗ пікселів області)'}` +
                 `${imageBlob ? `, вхід ${(imageBlob.size / 1024).toFixed(0)} КБ` : ', входу немає'}` +
-                `${useEdit && maskBlob ? ', маска є' : ''}${ignorePixels ? ', «ігнорувати пікселі» увімкнено' : ''}`);
+                `${useEdit && maskBlob && !useMarkup ? ', маска є' : ''}` +
+                `${useMarkup ? `, позначки ${(markupBlob.size / 1024).toFixed(0)} КБ (JSON)` : ''}` +
+                `${ignorePixels ? ', «ігнорувати пікселі» увімкнено' : ''}`);
     let res;
     try {
-        res = await withRetry(() => (useEdit
+        res = await withRetry(() => (useMarkup
+            ? editWithMarkup({ apiKey, model, prompt, imageBlob, markupBlob, references,
+                               plan, background, signal, onPartial })
+            : useEdit
             ? editImage({ apiKey, model, prompt, imageBlob, maskBlob, references,
                           plan, background, signal, onPartial })
             : generateFresh({ apiKey, model, prompt, plan, background, signal, onPartial })), { signal });
@@ -600,4 +684,5 @@ module.exports = {
        тіло запиту й розібрати відповідь можна без мережі, а саме у формі тіла
        й ховаються помилки, які живий прогін показав би найдорожчим способом. */
     _refineParts: { refineTool, refineInput, extractResponseImage, rejectsToolModel },
+    _markupParts: { markupEditPayload, DATA_URL_MAX },
 };

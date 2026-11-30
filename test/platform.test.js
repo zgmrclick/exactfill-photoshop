@@ -15,6 +15,12 @@ const appInfo = require('../app-info.js');
    можна було додати модуль, зібрати реліз без нього й отримати зелені тести
    при непрацездатному ZIP. Тепер новий файл автоматично потрапляє під усі
    гейти, а білд доводиться оновити — бо інакше тест впаде. */
+/* Код панелі розкладено по модулях (2026-11-30); текстові гейти читають їх
+   разом, бо інваріант — «рівно один раз у панелі», а не «у файлі main.js». */
+const PANEL_FILES = ['main.js', 'run.js', 'panel-ui.js', 'panel-plan.js', 'panel-models.js', 'panel-lists.js'];
+const panelSource = () => PANEL_FILES
+    .map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+
 const runtimeFiles = [
     ...fs.readdirSync(ROOT).filter(f => f.endsWith('.js')),
     ...fs.readdirSync(path.join(ROOT, 'providers'))
@@ -94,22 +100,22 @@ test('a request mask is never paired with a non-PNG input', () => {
     // OpenAI: «the source image and the mask must share the same format and
     // dimensions». Сервер розбіжність не відхиляє — він тихо ігнорує маску, і
     // модель перемальовує весь кадр. Симптом: «модель не бачить виділення».
-    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const main = panelSource();
     const capture = fs.readFileSync(path.join(ROOT, 'capture.js'), 'utf8');
     const png = fs.readFileSync(path.join(ROOT, 'png.js'), 'utf8');
 
     // рішення про маску мусить ухвалюватись ДО захоплення й керувати форматом
-    assert.match(main, /captureRegion\(ctx, s\.layerOnly, s\.lossless, wantMask\)/);
+    assert.match(main, /captureRegion\(ctx, s\.layerOnly, s\.lossless, wantMask[,)]/);
     /* ⚠️ І воно мусить лишатись в ОДНОМУ місці. Доки формула жила двічі —
        окремо в картці плану, окремо в capturePayload — вони розійшлись, і
        картка обіцяла JPEG там, де летів PNG (виміряно в хості 2026-09-09).
        Гейт саме на кількість збігів: другий рядок із цією формулою і є рецидив. */
     assert.equal((main.match(/provider\.supportsMask && s\.padPercent > 0/g) || []).length, 1,
         'формула wantMask мусить існувати рівно один раз — у inputPlan');
-    assert.match(main, /function inputPlan\(s, provider, ctx\)/);
-    assert.match(main, /const \{ wantMask \} = inputPlan\(s, provider, ctx\);/,
+    assert.match(main, /function inputPlan\(s, provider, ctx[,)]/);
+    assert.match(main, /const \{ wantMask \} = inputPlan\(s, provider, ctx[,)]/,
         'capturePayload бере рішення з inputPlan');
-    assert.match(main, /const io = inputPlan\(s, provider, ctx\);/,
+    assert.match(main, /const io = inputPlan\(s, provider, ctx[,)]/,
         'картка плану бере рішення з того самого inputPlan');
     // Останній рубіж переїхав у capture.maskForRequest — там він перевіряється
     // поведінкою (test/mask-blend.test.js), а не текстом. Тут лишається гейт на
@@ -149,7 +155,7 @@ test('кожне поле вводу оголошує maxlength — інакше
         assert.doesNotMatch(html, /<(?:sp-)?textarea[^>]*\srows=/, `${file}: rows у UXP нічого не робить`);
     }
     // нову межу видно користувачеві, а не лише коду
-    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const main = panelSource();
     assert.match(main, /function updateCharCount\(/);
     assert.match(main, /updateCharCount\('prompt-input', 'prompt-count'\)/);
     assert.match(fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8'), /\.char-count\s*\{/);
@@ -189,7 +195,7 @@ test('HTML scripts do not redeclare top-level UXP globals', () => {
 test('panel has an owned vertical scroll region and accessible disclosures', () => {
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
-    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const main = panelSource();
     // вкладки нерухомі, скролить один регіон під ними
     assert.match(html, /<nav class="tabs" role="tablist">/);
     assert.match(html, /id="panel-scroll" class="panel-scroll"/);
@@ -209,7 +215,7 @@ test('critical panel controls use deterministic UXP-safe markup', () => {
     const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
     // коментарі в CSS пояснюють заборони словами — їх не перевіряємо
     const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const main = panelSource();
     /* ⚠️ Від Photoshop 27.11 UXP малює рідні button і textarea своїми віджетами
        й ігнорує background/border: «Генерувати» ставала сірою, активний рівень
        якості не відрізнявся від решти, текст промпта був білим на світлому.
@@ -329,11 +335,11 @@ test('уточнення прив’язане до геометрії того 
        «Уточнити» робило те саме, плитка, намальована для кадру 1315×611, лягла
        б у кадр 1920×391 — і вставка мовчки розтягнула б чужу картинку.
        Тому гейт саме на джерело координат: lastRun, а не readSettings. */
-    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const main = panelSource();
     const body = main.slice(main.indexOf('async function runRefine('),
                             main.indexOf('async function onGenerate('));
     assert.ok(body, 'runRefine мусить існувати окремо від onGenerate');
-    assert.match(body, /ctx:\s*lastRun\.ctx,\s*target:\s*lastRun\.target/,
+    assert.match(body, /ctx:\s*state\.lastRun\.ctx,\s*target:\s*state\.lastRun\.target/,
         'кадр уточнення береться з минулого запуску');
     assert.doesNotMatch(body, /expandForContext|resolveRegion/,
         'перерахунок кадру за поточними налаштуваннями — саме той баг, від якого гейт');
@@ -341,11 +347,11 @@ test('уточнення прив’язане до геометрії того 
     // Ланка розмови: без responseId наступний хід почав би все спочатку й мовчки
     // втратив би пам'ять — єдина причина, заради якої маршрут узагалі існує.
     assert.match(main, /responseId:\s*res\.responseId \|\| null/);
-    assert.match(main, /previousResponseId:\s*lastRun\.responseId \|\| null/);
+    assert.match(main, /previousResponseId:\s*state\.lastRun\.responseId \|\| null/);
 
     // Уточнення не переписує промпт: інакше «Перегенерувати» після нього
     // повторило б репліку «зроби тінь м'якшою» по вихідних пікселях.
-    assert.match(main, /prompt:\s*refining \? lastRun\.prompt : prompt/);
+    assert.match(main, /prompt:\s*refining \? state\.lastRun\.prompt : prompt/);
 });
 
 test('формат відповіді зв’язаний із роздільністю у файлі, і зв’язка не рветься мовчки', () => {

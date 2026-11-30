@@ -54,7 +54,10 @@ test('рівні якості йдуть за можливостями моде�
     const seg = doc.getElementById('quality-toggle');
     const levels = () => seg.querySelectorAll('.seg-btn').map(b => b.dataset.value);
 
-    // gpt-image-2.5 вибрана першою: у неї є розширені рівні
+    // 2.5 має розширені рівні (2.6 — ні, доки їх не виміряно наживо)
+    const pick = doc.getElementById('model-select');
+    pick.value = 'gpt-image-2.5-sunburst';
+    pick.fire('change', { target: { value: 'gpt-image-2.5-sunburst' } });
     assert.deepEqual(levels(), ['low', 'medium', 'high', 'xhigh', 'max', 'auto'],
         'у 2.5 мусять бути xhigh і max');
     assert.ok(seg.classList.contains('seg-wrap'),
@@ -182,12 +185,12 @@ test('«Перегенерувати» бере відступ контекст�
        ціна без жодного натяку в інтерфейсі. */
     const fs = require('node:fs');
     const path = require('node:path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'run.js'), 'utf8');
     const branch = src.slice(src.indexOf('async function resolveRegion'),
                              src.indexOf('/** Захоплення пікселів'));
-    assert.match(branch, /return \{ target: lastRun\.target, ctx: expandForContext\(lastRun\.target, doc, padPercent\) \}/,
+    assert.match(branch, /return \{ target: state\.lastRun\.target, ctx: expandForContext\(state\.lastRun\.target, doc, padPercent\) \}/,
         'reuse мусить перерахувати контекст із поточного padPercent');
-    assert.doesNotMatch(branch, /ctx: lastRun\.ctx/,
+    assert.doesNotMatch(branch, /ctx: (?:state\.)?lastRun\.ctx/,
         'збережений ctx у гілці reuse — це і є той самий баг');
 });
 

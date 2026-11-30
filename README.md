@@ -25,7 +25,8 @@ uses a real selection and shows the generated result returned as a precisely pla
 - Precise placement in the original selection, including odd and fractional bounds.
 - Non-destructive Smart Object output and Photoshop-native layer masks.
 - RGB, CMYK, Grayscale and Lab workflows; 8/16/32-bit documents stay unchanged.
-- OpenAI GPT Image (including GPT Image 2.5) and Google Gemini image models in one panel.
+- OpenAI GPT Image (including GPT Image 2.6) and Google Gemini image models in one panel.
+- Markup: draw arrows and circles on a layer named `markup` to show OpenAI what to change.
 - Edge blending, context control, references, transparent output and lossless input.
 - OpenAI intermediate preview frames when the API and UXP runtime support streaming.
 - Persistent cost statistics, recent history, presets and a local result cache.
@@ -33,7 +34,7 @@ uses a real selection and shows the generated result returned as a precisely pla
 
 ## Install
 
-Download `ExactFill-1.7.1.zip` from [Releases](https://github.com/zgmrclick/exactfill-photoshop/releases),
+Download `ExactFill-1.8.0.zip` from [Releases](https://github.com/zgmrclick/exactfill-photoshop/releases),
 extract it completely, and close Photoshop before copying the folder.
 
 ### Windows
@@ -67,6 +68,18 @@ The archive also contains the same instructions in English and Ukrainian.
 2. Choose OpenAI or Google Gemini and paste that provider's API key.
 3. Describe what should change and select **Generate**.
 4. Review the new Smart Object and adjust its layer mask if needed.
+
+### Show the change with markup (OpenAI GPT Image 2.5 and 2.6)
+
+1. Add a new layer and name it `markup` (or `позначки`).
+2. Draw on it over the area: circle the object, draw an arrow, write a short word.
+3. Select the area and write the prompt, for example "remove what is circled".
+
+ExactFill sends the drawing as a separate transparent image, so the model sees
+where to change but does not paint your arrows into the result. The markup layer
+is never part of the input image. With markup, ExactFill sends no mask: OpenAI
+does not accept both. Hide the layer to generate without markup. Markup is read
+in RGB, Grayscale and Lab documents; in CMYK the request goes with a mask instead.
 
 API keys are stored with Photoshop UXP `secureStorage`. The selected pixels,
 prompt and optional references are sent directly from Photoshop to the provider

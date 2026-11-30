@@ -14,6 +14,7 @@ const openai = require('../providers/openai.js');
 const google = require('../providers/google.js');
 const geometry = require('../geometry.js');
 const usage = require('../usage.js');
+const at = iso => Date.parse(`${iso}T00:00:00Z`);
 
 const EXTENDED = ['xhigh', 'max'];
 
@@ -35,7 +36,8 @@ test('кожна модель декларує повний набір можл�
 });
 
 test('xhigh і max декларує лише gpt-image-2.5', async () => {
-    for (const m of await openai.models(null)) {
+    // 2.6 — свідомо класичні рівні, доки xhigh/max для неї не виміряно наживо
+    for (const m of openai.availableModels(at('2026-11-01'))) {
         const has = EXTENDED.some(q => openai.capsFor(m.id).qualities.includes(q));
         assert.equal(has, m.id.startsWith('gpt-image-2.5-'),
             `${m.id}: розширені рівні є лише в 2.5 — решті це HTTP 400`);
@@ -135,7 +137,10 @@ test('перелік моделей однаковий із ключем і бе
     const withKey = await openai.models('sk-whatever');
     const without = await openai.models(null);
     assert.deepEqual(withKey.map(m => m.id), without.map(m => m.id));
-    assert.ok(withKey.length >= 6, `очікував увесь перелік, маю ${withKey.length}`);
+    // Не число-константа: вимкнення за датою щомісяця зменшує перелік, і тест
+    // із `>= 6` упав 2026-10-23 сам собою. Порівнюємо з переліком на сьогодні.
+    const today = openai.availableModels(Date.now()).map(m => m.id);
+    assert.deepEqual(withKey.map(m => m.id), today, 'models() мусить віддавати весь живий перелік');
     assert.ok(withKey.some(m => m.id === 'gpt-image-2.5-sunburst'));
     assert.ok(withKey.some(m => m.id === 'gpt-image-2.5-flare'));
     for (const m of withKey) assert.ok(m.caps && m.caps.qualities, `${m.id} без caps`);
@@ -190,7 +195,6 @@ test('чужі помилки explainModelError не чіпає', () => {
 /* Звірено 2026-10-12: developers.openai.com/api/docs/deprecations.
    ⚠️ Дати — не «колись прибрати», а момент, коли модель зникає з пікера сама,
    без нового релізу. Тому тести ходять по календарю, а не по Date.now(). */
-const at = iso => Date.parse(`${iso}T00:00:00Z`);
 const ids = list => list.map(m => m.id);
 
 test('кожне вимкнення має дату і живу заміну', () => {
@@ -203,7 +207,8 @@ test('кожне вимкнення має дату і живу заміну', (
             `${id}: заміни ${r.replacement} немає в переліку — збережений вибір упав би на list[0]`);
     }
     // mini — найдешевша лінійка: її користувач має опинитися на малій моделі
-    assert.equal(openai.retirement('gpt-image-1-mini').replacement, 'gpt-image-2.5-flare');
+    assert.equal(openai.retirement('gpt-image-1-mini').replacement, 'gpt-image-2.6-flare');
+    assert.equal(openai.retirement('gpt-image-2.6-sunburst'), null);
     assert.equal(openai.retirement('gpt-image-2.5-sunburst'), null);
 });
 
@@ -217,25 +222,31 @@ test('вимкнена модель зникає з пікера рівно в �
         '1.5 і mini працюють до 2026-12-01');
 
     const dec1 = ids(openai.availableModels(at('2026-12-01')));
-    for (const id of openai.RETIRED.keys()) assert.ok(!dec1.includes(id), `${id} після 2026-12-01`);
-    assert.deepEqual(dec1, ['gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2']);
+    for (const [id, r] of openai.RETIRED) {
+        if (r.shutdown <= '2026-12-01') assert.ok(!dec1.includes(id), `${id} після 2026-12-01`);
+    }
+    assert.ok(dec1.includes('gpt-image-2'), 'gpt-image-2 живе до 2027-02-10');
+
+    const feb10 = ids(openai.availableModels(at('2027-02-10')));
+    assert.deepEqual(feb10, ['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare',
+                             'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare']);
 
     // перша модель — вибір за замовчуванням; вона не може вимкнутись
-    for (const day of ['2026-10-12', '2026-10-23', '2026-12-01']) {
-        assert.equal(openai.availableModels(at(day))[0].id, 'gpt-image-2.5-sunburst', day);
+    for (const day of ['2026-10-12', '2026-10-23', '2026-12-01', '2027-02-10']) {
+        assert.equal(openai.availableModels(at(day))[0].id, 'gpt-image-2.6-sunburst', day);
     }
 });
 
 test('модель, що доживає, підписана датою вимкнення', () => {
     const mini = openai.availableModels(at('2026-11-01')).find(m => m.id === 'gpt-image-1-mini');
     assert.equal(mini.hintKey, 'model.retiring');
-    assert.deepEqual(mini.hintParams, { date: '2026-12-01', replacement: 'GPT Image 2.5 Flare' });
+    assert.deepEqual(mini.hintParams, { date: '2026-12-01', replacement: 'GPT Image 2.6 Flare' });
     const i18n = require('../i18n.js');
     for (const locale of ['en', 'uk']) {
         i18n.setLocale(locale);
         const text = i18n.t(mini.hintKey, mini.hintParams);
         assert.match(text, /2026-12-01/, locale);
-        assert.match(text, /GPT Image 2\.5 Flare/, locale);
+        assert.match(text, /GPT Image 2\.6 Flare/, locale);
     }
 });
 
@@ -246,7 +257,7 @@ test('404 на вимкненій моделі каже «вимкнено», а
     // панель відкрили до 23-го, генерують після — список ще старий
     const after = openai.explainModelError(raw(), 'gpt-image-1', at('2026-10-24'));
     assert.match(after.message, /2026-10-23/);
-    assert.match(after.message, /GPT Image 2\.5 Sunburst/);
+    assert.match(after.message, /GPT Image 2\.6 Sunburst/);
     assert.equal(after.code, 'model_not_found');
     // до дня вимкнення 404 означає справжню відсутність доступу
     const early = openai.explainModelError(raw(), 'gpt-image-1', at('2026-10-20'));
@@ -313,4 +324,23 @@ test('модель із живого каталогу має caps і ціну, �
             { input_tokens: 100 });
         assert.notEqual(est.method, 'unknown-model', `${m.id}: немає в таблиці цін usage.js`);
     }
+});
+
+/* ── Gemini: відмова з порадою, а не голий код ─────────────────────────────── */
+
+test('відмова Gemini OTHER каже, що робити далі', () => {
+    const i18n = require('../i18n.js');
+    for (const locale of ['en', 'uk']) {
+        i18n.setLocale(locale);
+        const other = google._describeRefusal({ promptFeedback: { blockReason: 'OTHER' } });
+        assert.match(other, /OTHER/, `${locale}: код лишається — за ним шукають`);
+        assert.ok(other.length > 80, `${locale}: голий код без поради — саме те, на що скаржились`);
+        const safety = google._describeRefusal({ candidates: [{ finishReason: 'IMAGE_SAFETY' }] });
+        assert.match(safety, /IMAGE_SAFETY/);
+        assert.ok(safety.length > 60, locale);
+        // невідома причина — без вигаданої поради
+        const unknown = google._describeRefusal({ promptFeedback: { blockReason: 'NEW_REASON_2027' } });
+        assert.ok(unknown.endsWith('NEW_REASON_2027'), unknown);
+    }
+    i18n.setLocale('en');
 });

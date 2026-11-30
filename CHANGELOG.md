@@ -1,6 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 — 2026-11-30
+
+- **GPT Image 2.6 Sunburst and Flare** (OpenAI, released 2026-11-04) are available, and Sunburst
+  is the default OpenAI model. Billed per token like 2.5 ($5 text in / $8 image in / $30 image
+  out per 1M). For now 2.6 offers the classic quality levels (Low, Medium, High, Auto): OpenAI's
+  reference names X-high and Max only for 2.5, and an unsupported level would fail after you
+  waited. 2.5 keeps all six levels.
+- **OpenAI shuts down GPT Image 1.5, 1 mini and `chatgpt-image-latest` on 2026-12-01.** A saved
+  choice of a retired model now moves to 2.6 (1 mini → 2.6 Flare, the others → 2.6 Sunburst), as
+  OpenAI's deprecations page recommends. **GPT Image 2 shuts down on 2027-02-10**: until then it
+  shows the date on hover, and on that day it leaves the list by itself.
+- **Markup.** Name a layer `markup` (or `позначки`), draw arrows or circles on it, and ExactFill
+  sends the drawing to OpenAI as a separate transparent image (the API's new `markup` field) with
+  GPT Image 2.5 and 2.6. The model sees where to change, and the arrows do not end up in the input
+  image. With markup there is no mask, because OpenAI does not accept both. The plan card says
+  "with your markup layer". Not yet checked against the live API.
+- **Gemini refusals explain themselves.** "Gemini blocked the request: OTHER" now adds what usually
+  causes it (a real person's face, a logo, a prompt that changes a person) and what to try. The same
+  for safety, prohibited content and copyright stops.
+- Internal: the panel code is split into modules (`run.js`, `panel-*.js`); `main.js` only wires
+  them together.
 
 - **The panel is rebuilt for Photoshop 27.11.** Since that update Photoshop draws plain HTML buttons
   and text areas as its own native widgets and ignores ExactFill's styling: **Generate** turned grey,

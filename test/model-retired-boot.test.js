@@ -35,7 +35,7 @@ const booted = (async () => {
 test('збережена вимкнена модель переходить на свою заміну, а не на list[0]', async () => {
     await booted;
     assert.deepEqual(errors, []);
-    assert.equal(store.get('ai_model'), 'gpt-image-2.5-flare',
+    assert.equal(store.get('ai_model'), 'gpt-image-2.6-flare',
         'mini — найдешевша лінійка; Sunburst (list[0]) мовчки підняв би рахунок');
 });
 
@@ -43,14 +43,19 @@ test('вимкнених моделей у пікері немає', async () =>
     await booted;
     const items = doc.getElementById('model-select').querySelectorAll('sp-menu-item')
         .map(c => c.getAttribute('value'));
-    assert.deepEqual(items, ['gpt-image-2.5-sunburst', 'gpt-image-2.5-flare', 'gpt-image-2']);
+    for (const id of ['gpt-image-1', 'gpt-image-1.5', 'gpt-image-1-mini']) {
+        if (Date.now() >= Date.parse('2026-12-01T00:00:00Z') || id === 'gpt-image-1') {
+            assert.ok(!items.includes(id), `${id} вимкнено, а пункт є`);
+        }
+    }
+    assert.equal(items[0], 'gpt-image-2.6-sunburst');
 });
 
 test('панель каже, що модель замінено', async () => {
     await booted;
     const status = doc.getElementById('status-text').textContent;
     assert.match(status, /gpt-image-1-mini/);
-    assert.match(status, /GPT Image 2\.5 Flare/);
+    assert.match(status, /GPT Image 2\.6 Flare/);
 });
 
 test('підказка про вимкнення не лишається на моделі, якої вона не стосується', async () => {
@@ -65,7 +70,8 @@ test('підказка про вимкнення не лишається на м
     model.fire('change', { target: { value: 'gpt-image-1-mini' } });
     assert.match(model.getAttribute('title') || '', /2026-12-01/, 'у mini мусить бути дата вимкнення');
 
-    model.value = 'gpt-image-2';
-    model.fire('change', { target: { value: 'gpt-image-2' } });
-    assert.equal(model.getAttribute('title'), null, 'у gpt-image-2 підказки немає — стара мусить зникнути');
+    model.value = 'gpt-image-2.5-sunburst';
+    model.fire('change', { target: { value: 'gpt-image-2.5-sunburst' } });
+    assert.match(model.getAttribute('title') || '', /^GPT Image 2\.5/,
+        'у 2.5 — власна підказка, а не дата вимкнення mini');
 });

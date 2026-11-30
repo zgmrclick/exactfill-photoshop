@@ -28,7 +28,7 @@ const uxpStorage = require('uxp').storage;
 
 const { withPixels } = require('./place.js');
 const { buildRectMaskPng, buildShapeMaskPng, encodePng } = require('./png.js');
-const { isolateLayerTree } = require('./layer-tree.js');
+const { isolateLayerTree, hideMarkupLayers } = require('./layer-tree.js');
 const captureI18n = require('./i18n.js');
 
 /** Режими, які imaging API обслуговує безпечно. Решта — через дублікат. */
@@ -153,12 +153,19 @@ async function captureDirect(bounds, useLayerOnly, lossless) {
  * Шлях через дублікат: конвертуємо КОПІЮ, зберігаємо JPEG, копію закриваємо.
  * imaging тут не задіяний узагалі, тому CMYK не має де впасти.
  */
-async function captureViaDuplicate(bounds, useLayerOnly, lossless) {
+async function captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup = false) {
     const doc = app.activeDocument;
     let dup = null;
     let file = null;
     try {
         dup = await doc.duplicate();
+
+        // Позначки для markup їдуть окремим PNG — у сам вхід їм не можна:
+        // модель побачила б стрілки як частину зображення й намалювала б їх.
+        if (hideMarkup) {
+            const n = hideMarkupLayers(dup.layers);
+            console.log(`[capture] шарів позначок сховано на копії: ${n}`);
+        }
 
         if (useLayerOnly) {
             // Не видаляємо верхньорівневі шари: активний шар може бути
@@ -233,10 +240,13 @@ async function captureViaDuplicate(bounds, useLayerOnly, lossless) {
  * @param {boolean} requirePng — PNG обов'язковий: у запит іде маска, а OpenAI вимагає
  *        однаковий формат входу й маски. Практично рівносильний wantLossless;
  *        лишається окремим, бо це вимога протоколу, а не побажання користувача.
+ * @param {{hideMarkup?: boolean}} [opts] — hideMarkup: сховати шари позначок. Тоді
+ *        лише через дублікат: прямий getPixels бере композит, і прибрати з нього
+ *        шар без зміни документа користувача нема як.
  * @returns {Promise<{blob:Blob, docMode:string, bpc:number, viaDuplicate:boolean, lossless:boolean}>}
  */
 async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
-                             requirePng = false) {
+                             requirePng = false, { hideMarkup = false } = {}) {
     const doc = app.activeDocument;
     if (!doc) throw new Error(captureI18n.t('capture.noDocument'));
 
@@ -265,7 +275,7 @@ async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
                     'через дублікат документа');
     }
 
-    if (!viaDuplicateOnly && isSafeMode(docMode)) {
+    if (!viaDuplicateOnly && !hideMarkup && isSafeMode(docMode)) {
         try {
             const blob = await captureDirect(bounds, useLayerOnly, lossless);
             return { blob, docMode, bpc, viaDuplicate: false, lossless };
@@ -277,7 +287,7 @@ async function captureRegion(bounds, useLayerOnly = false, wantLossless = true,
         }
     }
 
-    const blob = await captureViaDuplicate(bounds, useLayerOnly, lossless);
+    const blob = await captureViaDuplicate(bounds, useLayerOnly, lossless, hideMarkup);
     return { blob, docMode, bpc, viaDuplicate: true, lossless };
 }
 
@@ -373,5 +383,79 @@ function maskForRequest({ ctx, target, feather = 0, input, shape = null }) {
     }
 }
 
+/**
+ * Кладе пікселі шару позначок у прозорий RGBA-кадр розміру ctx.
+ *
+ * getPixels із layerID віддає лише ту частину шару, де він має пікселі, тому
+ * зсув і обрізання рахуємо самі — так само, як у selectionShape.
+ * Чиста функція: перевіряється в node без Photoshop.
+ *
+ * @param {{ctx, box:{left,top,right,bottom}, width:number, height:number,
+ *          comps:number, raw:ArrayLike<number>}} p
+ * @returns {{rgba: Uint8Array, painted: number, reason: string}}
+ */
+function composeMarkupRgba({ ctx, box, width, height, comps, raw }) {
+    const rgba = new Uint8Array(ctx.w * ctx.h * 4);   // усе прозоре
+    if (comps !== 4) {
+        // Шар без альфи (фон) — суцільний: OpenAI вимагає прозорі пікселі.
+        return { rgba, painted: 0, reason: `шар без прозорості (${comps} канали)` };
+    }
+    const dx = box.left - ctx.left, dy = box.top - ctx.top;
+    let painted = 0;
+    for (let y = 0; y < height; y++) {
+        const ty = y + dy;
+        if (ty < 0 || ty >= ctx.h) continue;
+        for (let x = 0; x < width; x++) {
+            const tx = x + dx;
+            if (tx < 0 || tx >= ctx.w) continue;
+            const si = (y * width + x) * 4, ti = (ty * ctx.w + tx) * 4;
+            const a = raw[si + 3];
+            if (!a) continue;
+            rgba[ti] = raw[si]; rgba[ti + 1] = raw[si + 1]; rgba[ti + 2] = raw[si + 2]; rgba[ti + 3] = a;
+            painted++;
+        }
+    }
+    if (!painted) return { rgba, painted, reason: 'у кадрі на шарі позначок нічого не намальовано' };
+    if (painted === ctx.w * ctx.h) return { rgba, painted, reason: 'шар позначок зафарбовує весь кадр' };
+    return { rgba, painted, reason: '' };
+}
+
+/**
+ * Позначки з шару → прозорий PNG розміру ctx, або null із причиною.
+ * Викликати ВСЕРЕДИНІ core.executeAsModal.
+ *
+ * Лише RGB/Grayscale/Lab: getPixels у CMYK валить Photoshop (див. вгорі).
+ * Немає позначок — запит іде як раніше, з маскою. Деградація, не поломка.
+ *
+ * @returns {Promise<{blob: Blob|null, painted: number, reason: string}>}
+ */
+async function captureMarkup(ctx, layerId, docMode) {
+    if (!isSafeMode(docMode)) {
+        return { blob: null, painted: 0, reason: `${docMode}: getPixels поза RGB/Grayscale/Lab не чіпаємо` };
+    }
+    try {
+        return await withPixels({
+            layerID: layerId,
+            sourceBounds: { left: ctx.left, top: ctx.top, right: ctx.right, bottom: ctx.bottom },
+            colorSpace: 'RGB',
+            colorProfile: 'sRGB IEC61966-2.1',
+            componentSize: 8,
+            applyAlpha: false,
+        }, async (d, res) => {
+            const box = (res && res.sourceBounds) || ctx;
+            const out = composeMarkupRgba({
+                ctx, box, width: d.width, height: d.height,
+                comps: d.components, raw: await d.getData(),
+            });
+            if (out.reason) return { blob: null, painted: out.painted, reason: out.reason };
+            const png = encodePng(out.rgba, ctx.w, ctx.h, 4);
+            return { blob: new Blob([png], { type: 'image/png' }), painted: out.painted, reason: '' };
+        });
+    } catch (e) {
+        // Шар поза кадром getPixels відхиляє — це те саме, що «порожньо».
+        return { blob: null, painted: 0, reason: `getPixels шару позначок: ${e.message}` };
+    }
+}
+
 module.exports = { captureRegion, buildRectMaskPng, maskForRequest, selectionShape,
-                   isSafeMode, LOSSLESS_MAX_PX };
+                   captureMarkup, composeMarkupRgba, isSafeMode, LOSSLESS_MAX_PX };

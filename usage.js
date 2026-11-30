@@ -9,6 +9,7 @@
  *            https://developers.openai.com/api/docs/models/gpt-image-1.5
  *    Google: https://ai.google.dev/gemini-api/docs/pricing
  *  2026-10-12 OpenAI звірено повторно: тарифи 2.5 без змін ($5 / $8 / $30).
+ *  2026-11-30: 2.6 Sunburst/Flare — ті самі $5 / $8 / $30; gpt-image-2 вимикається 2027-02-10.
  *
  *  Рядки вимкнених моделей НЕ видаляємо. Пікер їх уже не пропонує
  *  (providers/openai.js: RETIRED), але запит, відправлений до вимкнення, усе
@@ -27,6 +28,13 @@ const OPENAI = {
     // картинку» в нього немає взагалі: рівні xhigh/max відрізняються саме
     // кількістю вихідних токенів, тому фіксована ціна тут була б вигадкою.
     // Якщо API не поверне output usage — записуємо вартість як невідому.
+    // 2.6 — ті самі тарифи за токени (сторінка цін OpenAI, звірено 2026-11-30).
+    'gpt-image-2.6-sunburst': {
+        textIn: 5, imageIn: 8, imageOut: 30,
+    },
+    'gpt-image-2.6-flare': {
+        textIn: 5, imageIn: 8, imageOut: 30,
+    },
     'gpt-image-2.5-sunburst': {
         textIn: 5, imageIn: 8, imageOut: 30,
     },

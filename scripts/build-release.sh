@@ -20,7 +20,8 @@ mkdir -p "$DIST" "$BUILD_ROOT/ExactFill/icons" "$BUILD_ROOT/ExactFill/providers"
 ROOT_FILES=(
     app-info.js auth.js cache.js capture.js geometry.js history.js i18n.js
     index.html layer-tree.js ledger.js main.js manifest.json place.js png.js presets.js
-    public-ui.js storage-keys.js panel-settings.js style.css ui-dom.js update-check.js usage.js
+    public-ui.js storage-keys.js panel-settings.js panel-ui.js panel-plan.js panel-models.js
+    panel-lists.js run.js style.css ui-dom.js update-check.js usage.js
 )
 PROVIDER_FILES=(
     providers/curl-transport.js providers/google.js providers/http.js

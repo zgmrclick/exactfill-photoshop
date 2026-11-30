@@ -144,20 +144,38 @@ function capsFor(modelId) {
     return id.toLowerCase().includes('-pro-') ? CAPS_PRO : CAPS_FLASH;
 }
 
+/**
+ * Що робити далі з кожною причиною відмови. Сам код (`OTHER`) нічого не каже
+ * людині: Google не пояснює, і без підказки лишалось лише гадати.
+ * Причини з довідника Gemini API (BlockReason, FinishReason).
+ */
+const REFUSAL_HINTS = {
+    OTHER: 'provider.googleHintOther',
+    PROHIBITED_CONTENT: 'provider.googleHintProhibited',
+    SAFETY: 'provider.googleHintSafety',
+    IMAGE_SAFETY: 'provider.googleHintSafety',
+    IMAGE_PROHIBITED_CONTENT: 'provider.googleHintProhibited',
+    BLOCKLIST: 'provider.googleHintProhibited',
+    RECITATION: 'provider.googleHintRecitation',
+    IMAGE_RECITATION: 'provider.googleHintRecitation',
+};
+
+const hintFor = reason => (REFUSAL_HINTS[reason] ? ` ${googleI18n.t(REFUSAL_HINTS[reason])}` : '');
+
 /** Пояснює причину, коли модель нічого не віддала. */
 function describeRefusal(json) {
     const fb = json && json.promptFeedback;
     if (fb && fb.blockReason) {
         return googleI18n.t('provider.googleBlocked', {
             reason: `${fb.blockReason}${fb.blockReasonMessage ? ` — ${fb.blockReasonMessage}` : ''}`,
-        });
+        }) + hintFor(fb.blockReason);
     }
     const cand = json && json.candidates && json.candidates[0];
     if (cand && cand.finishReason && cand.finishReason !== 'STOP') {
         return googleI18n.t('provider.googleFinish', {
             reason: cand.finishReason,
             detail: '',
-        });
+        }) + hintFor(cand.finishReason);
     }
     // інколи модель відповідає текстом замість картинки — покажемо його
     const parts = (cand && cand.content && cand.content.parts) || [];
@@ -288,4 +306,5 @@ module.exports = {
     pickImageModels,
     capsFor,
     generate,
+    _describeRefusal: describeRefusal,
 };
