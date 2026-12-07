@@ -49,7 +49,7 @@ node verify/gen_test_pngs.js /tmp/psverify
 ## Як перепрогнати
 
 ```bash
-node ~/ai-image-ps/verify/gen_test_pngs.js /private/tmp/psverify
+node ~/apps/ai-image-ps/verify/gen_test_pngs.js /private/tmp/psverify
 ```
 
 Далі підправити константу `DIR` у потрібному `.jsx` і виконати `osascript`-рядок вище.
