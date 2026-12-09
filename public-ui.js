@@ -139,6 +139,7 @@ async function runUpdateCheck(force) {
             ? (url, init) => publicCurl.fetchLike(url, init) : null;
         updateInfo = await publicUpdates.check({ force, fallbackFetch });
         renderUpdate();
+        await showUpdatePopup();
         if (force && updateInfo) {
             setUpdateStatus(updateInfo.newer
                 ? publicI18n.t('update.available', { version: updateInfo.version })
@@ -157,6 +158,51 @@ async function openRelease() {
     catch (e) { setUpdateStatus(publicI18n.t('report.openError', { error: e?.message || e })); }
 }
 
+/** Пряме завантаження архіву; без нього — сторінка релізу, як раніше. */
+async function downloadUpdate() {
+    if (!updateInfo?.asset) return openRelease();
+    try { await openExternal(updateInfo.asset, publicI18n.t('update.downloadConsent')); }
+    catch (e) { setUpdateStatus(publicI18n.t('report.openError', { error: e?.message || e })); }
+}
+
+/**
+ * Спливне вікно нової версії — один раз на версію. Плагін НЕ переписує себе
+ * (тека плагіна лише на читання, див. update-check.js): вікно качає архів і
+ * пояснює, що замінити. Позначку «показано» ставимо ДО показу: якщо діалог
+ * упаде, людина не отримає його на кожному старті.
+ */
+async function showUpdatePopup() {
+    const dialog = document.getElementById('update-dialog');
+    if (!dialog || !updateInfo?.showPopup) return;
+    publicUpdates.markPopupShown(updateInfo.version);
+    updateInfo = { ...updateInfo, showPopup: false };
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('update-dialog-title', publicI18n.t('update.popupTitle', { version: updateInfo.version }));
+    set('update-dialog-notes', updateInfo.notes || '');
+    try {
+        if (typeof dialog.uxpShowModal === 'function') {
+            await dialog.uxpShowModal({ title: 'ExactFill', resize: 'none' });
+        } else if (typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        }
+    } catch (e) {
+        console.log('[update] вікно не показалось:', e?.message || e);
+    }
+}
+
+function initUpdateDialog() {
+    const dialog = document.getElementById('update-dialog');
+    if (!dialog) return;
+    const close = () => { try { dialog.close(); } catch (e) {} };
+    const on = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', () => { close(); fn(); });
+    };
+    on('update-dialog-later', () => {});
+    on('update-dialog-notes-btn', openRelease);
+    on('update-dialog-download', downloadUpdate);
+}
+
 function initUpdates() {
     const auto = document.getElementById('update-auto');
     if (auto) {
@@ -166,7 +212,8 @@ function initUpdates() {
     }
     const now = document.getElementById('update-check');
     if (now) now.addEventListener('click', () => runUpdateCheck(true));
-    publicDom.button(document.getElementById('update-open'), openRelease);
+    publicDom.button(document.getElementById('update-open'), downloadUpdate);
+    initUpdateDialog();
     publicDom.button(document.getElementById('update-dismiss'), () => {
         if (updateInfo) publicUpdates.dismiss(updateInfo.version);
         if (updateInfo) updateInfo = { ...updateInfo, showBanner: false };

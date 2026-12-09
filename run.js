@@ -17,6 +17,7 @@ const MARKUP_MAX_PX = 2048 * 2048;
 
 const geometry       = require('./geometry.js');
 const place          = require('./place.js');
+const providers      = require('./providers/index.js');
 const capture        = require('./capture.js');
 const cache          = require('./cache.js');
 const historyManager = require('./history.js');
@@ -220,14 +221,23 @@ async function capturePayload({ s, provider, model, ctx, target }) {
 
     /* Рішення про маску ухвалюємо ДО захоплення: OpenAI вимагає, щоб вхід і
        маска були одного формату, тому наявність маски визначає формат входу. */
-    const { wantMask } = inputPlan(s, provider, ctx, Boolean(markup));
+    const { wantMask } = inputPlan(s, provider, ctx, Boolean(markup), model);
+
+    /* Gemini (Nano Banana 3): основа з маскою — від 512 по меншій стороні до 2K
+       (≈4.2 МП), і маска того самого розміру. Тому кадр зменшуємо/збільшуємо
+       силами Photoshop, а маску будуємо одразу в цьому розмірі. */
+    const caps = provider.capsFor ? provider.capsFor(model) : {};
+    const maskOut = wantMask && caps.maskMaxPx
+        ? geometry.fitPixelRange(ctx.w, ctx.h, caps.maskMinEdge || 1, caps.maskMaxPx)
+        : null;
+    if (maskOut) console.log(`[main] кадр ${ctx.w}×${ctx.h} → ${maskOut.w}×${maskOut.h} (межі маски моделі)`);
 
     let cap = { blob: null, lossless: false };
     if (!s.ignorePixels) {
         setStatus(mainI18n.t('status.capturing'));
         cap = await core.executeAsModal(
             exec => capture.captureRegion(ctx, s.layerOnly, s.lossless, wantMask, {
-                hideMarkup: Boolean(markupLayer), outSize: markup ? outSize : null,
+                hideMarkup: Boolean(markupLayer), outSize: markup ? outSize : maskOut,
                 hostControl: exec && exec.hostControl,
             }),
             { commandName: mainI18n.t('command.capture') });
@@ -247,10 +257,11 @@ async function capturePayload({ s, provider, model, ctx, target }) {
     }
 
     const mask = wantMask
-        ? capture.maskForRequest({ ctx, target, feather: s.feather, input: cap.blob, shape })
+        ? capture.maskForRequest({ ctx, target, feather: s.feather, input: cap.blob, shape,
+                                   polarity: provider.maskPolarity || 'alpha', out: maskOut })
         : { blob: null, bytes: 0, reason: '' };
     if (mask.reason) console.warn('[main] маски не буде:', mask.reason);
-    else if (mask.blob) console.log(`[main] маска ${ctx.w}×${ctx.h} (${mask.source}), ` +
+    else if (mask.blob) console.log(`[main] маска ${mask.width}×${mask.height} (${mask.source}), ` +
                                     `край ${s.feather} px: ${(mask.bytes / 1024).toFixed(1)} КБ`);
 
     return { input: cap.blob, mask: mask.blob, markup };
@@ -287,7 +298,7 @@ async function runRefine({ provider, model, prompt, apiKey, s }) {
                 state.lastRun.responseId ? 'продовження розмови' : 'перший хід');
 
     const res = await provider.refine({
-        apiKey, model, prompt, plan,
+        apiKey, model, prompt, plan, quality: s.quality,
         previousResponseId: state.lastRun.responseId || null,
         previousImage,
         signal: state.abortCtrl ? state.abortCtrl.signal : undefined,
@@ -352,7 +363,9 @@ async function onGenerate(mode) {
                 imageBlob: input, maskBlob: payload.mask, markupBlob: payload.markup,
                 references: refBlobs,
                 plan,
-                background: s.transparent && provider.supportsTransparent !== false ? 'transparent' : null,
+                background: s.transparent && providers.supports(provider, model, 'transparent')
+                    ? 'transparent' : null,
+                quality: s.quality,
                 ignorePixels: s.ignorePixels,
                 signal: state.abortCtrl ? state.abortCtrl.signal : undefined,
                 onPartial: wantPreview ? (b64, idx) => {

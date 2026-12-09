@@ -1,6 +1,6 @@
 # ExactFill privacy
 
-Effective: 11 August 2026
+Effective: 8 December 2026
 
 ExactFill has no account system, analytics, telemetry or application server.
 
@@ -18,6 +18,13 @@ When you generate an image, ExactFill sends the prompt, selected image pixels,
 optional surrounding context and any reference images directly to the provider
 you selected: OpenAI or Google. Their privacy policies and API data controls apply.
 
+**Refine** (continuing the last result with a short text) keeps the conversation
+on the provider's side so that only your new text is sent: OpenAI stores the
+response as usual for its Responses API, and Google stores the Gemini interaction
+for up to 55 days. Ordinary generation with Gemini at an exact size stores nothing.
+The command-line tool (`bin/exactfill.js`) has `--no-store` and a `forget` command
+that deletes a stored Gemini interaction.
+
 ExactFill does not send API keys, prompts, documents or images to its developer.
 The plugin does not add hidden tracking requests.
 
@@ -28,8 +35,9 @@ Once a day ExactFill asks the public GitHub API
 number of the latest release. The request carries no prompt, image, key, setting
 or identifier; GitHub sees an ordinary anonymous request from your network. You
 can turn it off under **Settings → Updates**; **Check now** still works on demand.
-ExactFill never downloads or installs anything by itself — it only shows a link
-to the release page.
+When a new version exists, ExactFill shows a notice once with a **Download**
+button: it opens the release archive in your browser. ExactFill never downloads
+or installs anything by itself; you replace the plugin folder as during install.
 
 ## Bug reports
 

@@ -97,3 +97,36 @@ test('ручна перевірка падає на запасний шлях л
     await assert.rejects(updates.check({ force: true, fetchImpl: async () => ({ ok: false, status: 404 }), fallbackFetch: curl }), /HTTP 404/);
     assert.equal(curlCalls, 1);
 });
+
+test('спливне вікно — раз на версію, з прямим архівом і коротким описом', async () => {
+    store.clear();
+    const zip = `${appInfo.repository}/releases/download/v99.0.0/ExactFill-99.0.0.zip`;
+    const fetchImpl = async () => ({
+        ok: true, status: 200, json: async () => ({
+            tag_name: 'v99.0.0', html_url: 'https://github.com/x/y/releases/tag/v99.0.0',
+            body: 'Free **update**.\n\n## New\n\n- `Nano Banana 3` support',
+            assets: [{ name: 'ExactFill-99.0.0.zip', browser_download_url: zip }],
+        }),
+    });
+    const first = await updates.check({ force: true, fetchImpl });
+    assert.equal(first.showPopup, true);
+    assert.equal(first.asset, zip);
+    assert.equal(first.notes, 'Free update.\n\nNew\n• Nano Banana 3 support');
+    updates.markPopupShown('99.0.0');
+    const again = await updates.check({ force: false, fetchImpl });
+    assert.equal(again.showPopup, false);
+    assert.equal(again.showBanner, true, 'банер лишається, доки його не сховали');
+});
+
+test('архів із чужого домену не стає кнопкою «Завантажити»', () => {
+    assert.equal(updates.pickAsset([{ name: 'ExactFill-1.9.0.zip',
+        browser_download_url: 'https://evil.example/ExactFill-1.9.0.zip' }]), '');
+    assert.equal(updates.pickAsset([{ name: 'other.zip',
+        browser_download_url: `${appInfo.repository}/releases/download/v1/other.zip` }]), '');
+    assert.equal(updates.pickAsset(null), '');
+});
+
+test('довгий опис релізу обрізається по слову', () => {
+    const notes = updates.shortNotes('word '.repeat(300));
+    assert.ok(notes.length <= 701 && notes.endsWith('…'));
+});

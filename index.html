@@ -33,6 +33,25 @@
              data-i18n-title="update.dismiss" title="Hide until the next version" aria-label="Hide">✕</div>
     </div>
 
+    <!-- Спливне вікно нової версії: раз на версію. Плагін себе не переписує —
+         лише качає архів і пояснює, яку теку замінити (див. update-check.js). -->
+    <dialog id="update-dialog" class="update-dialog">
+        <h2 id="update-dialog-title" class="update-dialog-title"></h2>
+        <p id="update-dialog-notes" class="update-dialog-notes"></p>
+        <p class="caption" data-i18n="update.howTitle">How to update</p>
+        <ol class="update-steps">
+            <li data-i18n="update.step1">Download the archive and extract it fully.</li>
+            <li data-i18n="update.step2">Close Photoshop.</li>
+            <li data-i18n="update.step3">Replace the ExactFill folder in Photoshop's Plug-ins folder with the new one.</li>
+        </ol>
+        <p class="update-dialog-kept" data-i18n="update.kept">Your API keys, presets, history and statistics are kept.</p>
+        <div class="update-dialog-buttons">
+            <sp-button id="update-dialog-later" variant="secondary" size="s" data-i18n="update.later">Later</sp-button>
+            <sp-button id="update-dialog-notes-btn" variant="secondary" size="s" data-i18n="update.whatsNew">What's new</sp-button>
+            <sp-button id="update-dialog-download" variant="cta" size="s" data-i18n="update.download">Download</sp-button>
+        </div>
+    </dialog>
+
     <div class="model-row">
         <div class="model-cell provider-cell">
             <label class="caption" data-i18n="field.provider">Provider</label>

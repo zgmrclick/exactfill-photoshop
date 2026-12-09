@@ -66,6 +66,9 @@ function describe(snapshot, current = updateAppInfo.version) {
         newer,
         // банер ховаємо для конкретної версії: наступний реліз покажеться знову
         showBanner: newer && dismissed !== snapshot.version,
+        showPopup: newer && store()?.getItem(updateKeys.updatePopup) !== snapshot.version,
+        asset: snapshot.asset || '',
+        notes: snapshot.notes || '',
         checkedAt: snapshot.at,
     };
 }
@@ -123,9 +126,48 @@ async function check({ force = false, fetchImpl, fallbackFetch, now = Date.now()
     }
     const version = String(data.tag_name || '').replace(/^v/i, '');
     if (!/^\d+\.\d+/.test(version)) throw new Error(`unexpected tag: ${data.tag_name}`);
-    const snapshot = { at: now, version, url: data.html_url || '' };
+    const snapshot = {
+        at: now, version, url: data.html_url || '',
+        asset: pickAsset(data.assets), notes: shortNotes(data.body),
+    };
     store()?.setItem(updateKeys.updateCheck, JSON.stringify(snapshot));
     return describe(snapshot);
+}
+
+/**
+ * Пряме посилання на архів релізу — кнопка «Завантажити» одразу качає zip,
+ * а не відкриває сторінку, де його ще треба знайти. Беремо ЛИШЕ з нашого
+ * репозиторію: адреса з відповіді API не має відкриватися, якщо вона чужа.
+ */
+function pickAsset(assets, repository = updateAppInfo.repository) {
+    const base = `${String(repository).replace(/\.git$/, '').replace(/\/$/, '')}/releases/download/`;
+    for (const a of Array.isArray(assets) ? assets : []) {
+        const url = String(a && a.browser_download_url || '');
+        if (/^ExactFill-[\d.]+\.zip$/.test(String(a && a.name)) && url.startsWith(base)) return url;
+    }
+    return '';
+}
+
+/**
+ * Перший абзац опису релізу і пункти розділу «New» — без розмітки, ≤ 700 знаків.
+ * Показується як звичайний текст (textContent), HTML з відповіді не рендеримо.
+ */
+function shortNotes(body, max = 700) {
+    const plain = String(body || '')
+        .replace(/\r/g, '')
+        .replace(/\*\*|`/g, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/^#+\s*/gm, '')
+        .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
+        .replace(/\n\n(?=• )/g, '\n')           // пункти — щільним списком під заголовком
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    return plain.length > max ? `${plain.slice(0, max).replace(/\s+\S*$/, '')}…` : plain;
+}
+
+/** Спливне вікно — один раз на версію; банер лишається, доки його не сховають. */
+function markPopupShown(version) {
+    store()?.setItem(updateKeys.updatePopup, String(version || ''));
 }
 
 function dismiss(version) {
@@ -134,5 +176,6 @@ function dismiss(version) {
 
 module.exports = {
     apiUrl, compareVersions, describe, check, dismiss, isAutoEnabled, setAutoEnabled,
+    markPopupShown, pickAsset, shortNotes,
     CHECK_EVERY_MS, TIMEOUT_MS, FALLBACK_TIMEOUT_MS,
 };

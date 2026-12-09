@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.9.0 — 2026-12-09
+
+- **Nano Banana 3** (Google, December 2026) is the new default Gemini model. It is the first Gemini
+  model that takes an exact pixel size, so the generated area now matches your selection's shape
+  exactly instead of the nearest of 14 aspect ratios. 1K $0.034, 2K $0.050, 4K $0.113 per image.
+- **Masks with Gemini.** With Nano Banana 3, surrounding context works like with OpenAI: the model
+  sees the area around your selection but changes only the selection. Gemini wants a mask base of at
+  least 512 px, so small selections are scaled up for the request and placed back at full size.
+- **Transparent background with Gemini** (Nano Banana 3): real transparency in a PNG, not a
+  white backdrop.
+- **Refine with Gemini.** "Refine" now works for Gemini too. It continues the same picture through
+  Google's new Interactions API, so only your new text is sent. Google keeps that conversation for up
+  to 55 days (see PRIVACY.md).
+- **Quality controls thinking.** With Nano Banana 3, Low asks for minimal thinking (faster, cheaper),
+  High for full thinking (better composition and lettering).
+- **Update notice with a button.** When a new version is out, ExactFill shows it once with a short
+  "what's new" and a **Download** button that opens the release archive. Install stays the same:
+  replace the plugin folder. ExactFill never installs anything by itself.
+- **Command line for scripts and AI agents** (`bin/exactfill.js`, not part of the plugin archive):
+  generate at print size in mm/dpi without stretching, edit by rectangle or mask, refine, upscale to
+  4K/8K, cut out, split into layers, see the price before and after, set a daily budget.
+
 ## 1.8.0 — 2026-11-30
 
 - **GPT Image 2.6 Sunburst and Flare** (OpenAI, released 2026-11-04) are available, and Sunburst

@@ -19,7 +19,7 @@
  *  не змінить старі витрати заднім числом.
  * ========================================================================== */
 
-const PRICE_VERSION = '2026-09-09';
+const PRICE_VERSION = '2026-12-08';
 const MAX_ENTRIES = 500;
 const MAX_AGE_DAYS = 365;
 
@@ -72,6 +72,13 @@ const OPENAI = {
 };
 
 const GOOGLE = {
+    // Nano Banana 3 (сторінка моделі, 2026-12-08): $30 / 1M вихідних токенів
+    // зображення; 1K=1120, 2K=1680, 4K=3780, 8K=11340 токенів. Вхід $1.50 / 1M.
+    // Ставку тексту/міркувань сторінка не назвала — беремо 2.1 (та сама лінійка).
+    'gemini-nano-banana-3': {
+        input: 1.5, textOut: 7.5, imageOut: 30,
+        flat: { '1K': 0.0336, '2K': 0.0504, '4K': 0.113, '8K': 0.3402 },
+    },
     // 4K = 3780 токенів → $0.113 (сторінка цін Google, 2026-10-08). Сторонні
     // огляди пишуть $0.0756 — це 2520 токенів, як у Nano Banana 2; невірно.
     'gemini-nano-banana-2.1': {
@@ -291,8 +298,19 @@ function estimateOpenAI({ model, quality, plan, usage, imageCount, hasImageInput
     return { usd: null, method: 'missing-output-usage' };
 }
 
+/**
+ * Рівень оплати для розміру. Точний 'WxH' (Nano Banana 3) Google рахує за
+ * рівнем: до ≈1024² — як 1K, до ≈2048² — як 2K, більше — як 4K.
+ */
+function googleTier(imageSize) {
+    const m = /^(\d+)x(\d+)$/.exec(String(imageSize || ''));
+    if (!m) return imageSize;
+    const px = Number(m[1]) * Number(m[2]);
+    return px <= 1024 * 1024 ? '1K' : px <= 2048 * 2048 ? '2K' : '4K';
+}
+
 function googleFlatOutput(price, imageSize, imageCount) {
-    const amount = price.flat?.[imageSize] ?? price.flat?.['1K'];
+    const amount = price.flat?.[googleTier(imageSize)] ?? price.flat?.['1K'];
     return amount === undefined ? null : finite(amount) * Math.max(1, finite(imageCount));
 }
 

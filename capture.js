@@ -438,24 +438,45 @@ async function selectionShape(ctx, target, docMode) {
     }
 }
 
-function maskForRequest({ ctx, target, feather = 0, input, shape = null }) {
+/**
+ * Форма виділення ctx → кадр out (найближчий сусід). Потрібна, коли вхід
+ * зменшено чи збільшено під межі провайдера: маска мусить мати ТОЙ САМИЙ розмір.
+ */
+function resampleShape(shape, w, h, W, H) {
+    const out = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+        const sy = Math.min(h - 1, Math.floor((y + 0.5) * h / H));
+        for (let x = 0; x < W; x++) {
+            out[y * W + x] = shape[sy * w + Math.min(w - 1, Math.floor((x + 0.5) * w / W))];
+        }
+    }
+    return out;
+}
+
+function maskForRequest({ ctx, target, feather = 0, input, shape = null,
+                          polarity = 'alpha', out = null }) {
     if (!input) return { blob: null, bytes: 0, source: '', reason: 'входу нема — маска ні до чого' };
     if (input.type !== 'image/png') {
         return { blob: null, bytes: 0, source: '',
                  reason: `вхід ${input.type}, а не PNG: OpenAI вимагає однаковий формат входу й маски` };
     }
+    /* out — розмір, до якого зменшено/збільшено вхід (Gemini: 512²…2K).
+       Маска мусить мати ТОЧНО розмір основи, інакше HTTP 400. */
+    const W = out ? out.w : ctx.w, H = out ? out.h : ctx.h;
+    const kx = W / ctx.w, ky = H / ctx.h;
     /* Форма справжнього виділення краща за його рамку: все, що ділить із ціллю
        bounding box, лишається для моделі КОНТЕКСТОМ, а не дозволом малювати. */
     try {
         const png = shape
-            ? buildShapeMaskPng(ctx.w, ctx.h, shape, feather)
-            : buildRectMaskPng(ctx.w, ctx.h, {
-                left: target.left - ctx.left, top: target.top - ctx.top,
-                right: target.right - ctx.left, bottom: target.bottom - ctx.top,
-            }, feather);
+            ? buildShapeMaskPng(W, H, out ? resampleShape(shape, ctx.w, ctx.h, W, H) : shape,
+                                feather * Math.min(kx, ky), polarity)
+            : buildRectMaskPng(W, H, {
+                left: (target.left - ctx.left) * kx, top: (target.top - ctx.top) * ky,
+                right: (target.right - ctx.left) * kx, bottom: (target.bottom - ctx.top) * ky,
+            }, feather * Math.min(kx, ky), polarity);
         return {
             blob: new Blob([png], { type: 'image/png' }), bytes: png.length,
-            source: shape ? 'selection' : 'rectangle', reason: '',
+            source: shape ? 'selection' : 'rectangle', reason: '', width: W, height: H,
         };
     } catch (e) {
         return { blob: null, bytes: 0, source: '', reason: `маска не побудована: ${e.message}` };

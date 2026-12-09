@@ -115,7 +115,9 @@ test('провайдер оголошує вміння розмовляти, і 
     assert.equal(openai.supportsRefine, true);
     assert.equal(typeof openai.refine, 'function');
     const google = require('../providers/google.js');
-    assert.notEqual(google.supportsRefine, true, 'у Gemini цього маршруту немає — кнопка мусить бути сірою');
+    // З 2026-12-08 Gemini уточнює через Interactions API (previous_interaction_id).
+    assert.equal(google.supportsRefine, true);
+    assert.equal(typeof google.refine, 'function');
 });
 
 test('уточнення без джерела відмовляється до мережі', async () => {

@@ -25,4 +25,17 @@ function first() {
     return ALL[0];
 }
 
-module.exports = { list, get, first };
+/**
+ * Чи підтримує ВИБРАНА МОДЕЛЬ функцію ('mask' | 'transparent').
+ * Модель має перевагу над провайдером: у Google маску й прозорий фон дає лише
+ * Nano Banana 3, тоді як старші моделі того ж провайдера їх не мають.
+ */
+function supports(provider, model, feature) {
+    if (!provider) return false;
+    const caps = provider.capsFor ? provider.capsFor(model) : null;
+    if (caps && typeof caps[feature] === 'boolean') return caps[feature];
+    const flag = { mask: 'supportsMask', transparent: 'supportsTransparent' }[feature];
+    return flag ? provider[flag] !== false && provider[flag] !== undefined : false;
+}
+
+module.exports = { list, get, first, supports };

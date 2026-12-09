@@ -109,6 +109,7 @@ module.exports = { captureRegion, buildRectMaskPng };
 module.exports = {
   list(),          // → [{id:'openai',label:'OpenAI'},{id:'google',label:'Google'}]
   get(id),         // → provider | null
+  supports(provider, model, 'mask'|'transparent'),  // модель (caps) має перевагу над провайдером
 };
 
 // кожен provider:
@@ -117,7 +118,12 @@ module.exports = {
   label: 'OpenAI',
   keyName: 'openAiApiKey',                 // ключ у storage.secureStorage
   async models(apiKey),                    // → [{id,label,caps}]  caps — див. geometry.js
-  supportsMask: true,                      // Gemini — false
+  supportsMask: true,                      // Gemini — false на рівні провайдера; NB3 вмикає caps.mask
+  maskPolarity: 'alpha',                   // OpenAI: прозоре = змінити; Gemini 'white-edit': біле = змінити
+  supportsRefine: true,                    // обидва: OpenAI previous_response_id, Gemini Interactions
+  async refine({apiKey,model,prompt,previousResponseId,previousImage,plan,quality}),
+                                           // → {images:[b64], responseId, usage}
+  forget(apiKey, id),                      // лише google: стерти збережену розмову
   /**
    * @param {{apiKey,model,prompt,imageBlob,maskBlob,plan,n,onProgress}} o
    *   plan — те, що віддав geometry.planRequest (кладеться в payload як є)
@@ -229,6 +235,11 @@ check({force, fetchImpl, fallbackFetch, now}) → {version, url, newer, showBann
   ← без force: не частіше разу на добу й лише коли LS.updateAuto ≠ 'false'
 dismiss(version) · isAutoEnabled() · setAutoEnabled(on) · compareVersions(a, b) · apiUrl()
 ```
+
+## `providers/google-interactions.js` + `bin/exactfill.js`
+
+`buildRequest(o)` (чиста, тести дивляться на форму) → `create(apiKey,o)` → `{id,status,images:[{data,mime}],
+text,usage}`; `remove(apiKey,id)`. CLI лише складає опції й пише файли; власних HTTP-викликів не має.
 
 ## `manifest.json` — ПИСАТИ
 

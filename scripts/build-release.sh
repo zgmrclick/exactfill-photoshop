@@ -24,7 +24,7 @@ ROOT_FILES=(
     panel-lists.js run.js style.css ui-dom.js update-check.js usage.js
 )
 PROVIDER_FILES=(
-    providers/curl-transport.js providers/google.js providers/http.js
+    providers/curl-transport.js providers/google.js providers/google-interactions.js providers/http.js
     providers/index.js providers/openai.js
 )
 PANEL_ICON_FILES=(

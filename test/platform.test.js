@@ -110,7 +110,8 @@ test('a request mask is never paired with a non-PNG input', () => {
        окремо в картці плану, окремо в capturePayload — вони розійшлись, і
        картка обіцяла JPEG там, де летів PNG (виміряно в хості 2026-09-09).
        Гейт саме на кількість збігів: другий рядок із цією формулою і є рецидив. */
-    assert.equal((main.match(/provider\.supportsMask && s\.padPercent > 0/g) || []).length, 1,
+    // Маску вирішує МОДЕЛЬ (providers.supports): у Google — лише Nano Banana 3.
+    assert.equal((main.match(/providers\.supports\(provider, model, 'mask'\) &&\s+s\.padPercent > 0/g) || []).length, 1,
         'формула wantMask мусить існувати рівно один раз — у inputPlan');
     assert.match(main, /function inputPlan\(s, provider, ctx[,)]/);
     assert.match(main, /const \{ wantMask \} = inputPlan\(s, provider, ctx[,)]/,

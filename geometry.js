@@ -234,8 +234,18 @@ function bestAspect(target, aspects) {
  * Повертає об'єкт, який провайдер кладе у свій payload як є:
  *   { size: 'WxH', quality }                    — OpenAI
  *   { aspectRatio: 'W:H', imageSize: '2K' }     — Google
+ *   { imageSize: 'WxH', fallback: {…} }          — Google з точним розміром (NB3)
  */
 function planRequest(caps, target, quality = 'medium') {
+    if (caps.exact) {
+        /* Gemini з точним розміром (Nano Banana 3): 'WxH' іде в imageSize, а
+           aspectRatio НЕ шлемо — документація каже опускати його. Пара
+           формат+рівень лишається запасом, якщо API розмір не прийме. */
+        const size = exactSize(target, caps.exact, quality);
+        const fallback = planRequest({ ...caps, exact: null }, target, quality);
+        if (size) return { imageSize: size, fallback };
+        return fallback;
+    }
     if (caps.arbitrary) {
         const size = exactSize(target, caps, quality);
         if (size) return { size, quality };
@@ -281,8 +291,25 @@ function fitPixels(w, h, maxPx) {
     return { w: fw, h: fh };
 }
 
+/**
+ * Розмір, у якому менша сторона ≥ minEdge, а площа ≤ maxPx, зі збереженням
+ * пропорції; null — якщо кадр уже в межах. Для маски Gemini: основа «від
+ * 512×512 до 2K». Чи 512 — це сторона чи площа, документація не каже; беремо
+ * строгіше (сторона). Якщо обидві межі разом недосяжні (смуга 8:1), перемагає
+ * площа: перевищення ліміту — гарантована 400-ка.
+ */
+function fitPixelRange(w, h, minEdge, maxPx) {
+    if (!(w > 0 && h > 0)) return null;
+    if (w * h > maxPx) return fitPixels(w, h, maxPx);
+    if (Math.min(w, h) >= minEdge) return null;
+    const k = minEdge / Math.min(w, h);
+    let fw = Math.round(w * k), fh = Math.round(h * k);
+    if (fw * fh > maxPx) return fitPixels(fw, fh, maxPx);
+    return { w: fw, h: fh };
+}
+
 module.exports = {
-    fitPixels,
+    fitPixels, fitPixelRange,
     unwrap,
     QUALITY_LADDER,
     coerceQuality,

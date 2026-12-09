@@ -406,6 +406,13 @@ sp-slider { width: 100%; }
 }
 .update-text { flex: 1 1 auto; min-width: 0; color: var(--fg); font-size: 10px; overflow-wrap: anywhere; }
 
+.update-dialog { width: 380px; padding: 16px; }
+.update-dialog-title { margin: 0 0 8px; font-size: 14px; }
+.update-dialog-notes { max-height: 180px; overflow-y: auto; white-space: pre-line; font-size: 11px; color: var(--fg); }
+.update-steps { margin: 4px 0 8px 18px; padding: 0; font-size: 11px; }
+.update-dialog-kept { font-size: 10px; color: var(--fg-dim); }
+.update-dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
 /* ── Списки ───────────────────────────────────────────────────────────────── */
 .list { min-width: 0; }
 .list-empty { color: var(--fg-dim); font-size: 10px; }

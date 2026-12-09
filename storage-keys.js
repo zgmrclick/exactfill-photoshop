@@ -36,6 +36,7 @@ const LS = {
     updateAuto: 'ai_update_auto',
     updateCheck: 'ai_update_check_v1',
     updateDismissed: 'ai_update_dismissed',
+    updatePopup: 'ai_update_popup',
 };
 
 /** Ключі, які плагін лише ПРИБИРАЄ. Тримаємо їх тут, щоб не завести повторно. */

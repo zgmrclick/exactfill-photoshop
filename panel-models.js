@@ -10,6 +10,7 @@ const {
 } = require('./panel-settings.js');
 const { $, setStatus, setBadge } = require('./panel-ui.js');
 const { refreshPlanLine } = require('./panel-plan.js');
+const providers = require('./providers/index.js');
 
 const TRANSPORTS = ['auto', 'direct', 'curl'];
 let modelRefreshSeq = 0;    // захист від перегонів при швидкій зміні провайдера
@@ -30,6 +31,7 @@ function bindModelPicker(picker, items) {
         // лишалась би на моделі, якої це не стосується.
         if (picked && picked.title) picker.setAttribute('title', picked.title);
         else picker.removeAttribute('title');
+        applyProviderCapabilities();
         refreshPlanLine();
     });
 }
@@ -117,7 +119,9 @@ function applyProviderCapabilities() {
         el.parentElement?.classList.toggle('unsupported', !ok);
         if (!ok) el.title = why;
     };
-    dim('transparent-bg', p.supportsTransparent !== false,
+    // Прозорий фон — властивість МОДЕЛІ (у Google лише Nano Banana 3).
+    const model = localStorage.getItem(LS.model);
+    dim('transparent-bg', providers.supports(p, model, 'transparent'),
         mainI18n.t('cap.noTransparent', { provider: p.label }));
     dim('live-preview', p.supportsStream !== false,
         mainI18n.t('cap.noPreview', { provider: p.label }));

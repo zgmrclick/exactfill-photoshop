@@ -19,6 +19,7 @@
 
 const { blobToBase64, request, withRetry, HttpError } = require('./http.js');
 const googleI18n = require('../i18n.js');
+const interactions = require('./google-interactions.js');
 
 const BASE = 'https://generativelanguage.googleapis.com/v1beta/';
 
@@ -47,6 +48,31 @@ const CAPS_NB21  = { arbitrary: false, aspects: ASPECTS_WIDE, imageSizes: ['1K',
 const CAPS_LITE  = { arbitrary: false, aspects: ASPECTS, imageSizes: ['1K'], qualities: Q_CLASSIC };
 
 /**
+ * Nano Banana 3 (gemini-nano-banana-3, 2026-12-08). Поля `generateContent`
+ * перевірено 400-пробами без оплати (2026-12-08): imageConfig.background,
+ * imageConfig.task, imageSize '1K'|'2K'|'4K'|'8K'|'<W>x<H>',
+ * thinkingConfig.thinkingLevel, Part.imageMetadata.referenceType (MASK /
+ * BASE_IMAGE — лише на частинах із зображенням), responseFormat.image.mimeType
+ * IMAGE_PNG. Список форматів 1:8…8:1 — дослівно з відповіді API.
+ *
+ *   exact    — просимо ТОЧНИЙ розмір 'WxH' замість пари формат+рівень.
+ *              Межі з документації: ≈512² (0.26 МП) … ≈2048² (4.2 МП), до 8:1;
+ *              до ≈1024² оплата як 1K, до ≈2048² — як 2K.
+ *   mask     — маска: БІЛЕ = змінити, ЧОРНЕ = лишити (навпаки від OpenAI),
+ *              лише PNG того самого розміру, основа непрозора й ≤ 2K.
+ *   transparent — background TRANSPARENT, лише з PNG у відповіді.
+ *   thinking — рівні якості панелі керують thinkingLevel (minimal/medium/high).
+ */
+const CAPS_NB3 = {
+    arbitrary: false, aspects: ASPECTS_WIDE, imageSizes: ['1K', '2K', '4K'], qualities: Q_CLASSIC,
+    exact: { step: 16, minPx: 512 * 512, maxPx: 2048 * 2048, maxEdge: 8192, maxRatio: 8 },
+    mask: true, maskMinEdge: 512, maskMaxPx: 2048 * 2048,
+    transparent: true,
+    thinking: true,
+    ultraInput: true,   // mediaResolution ULTRA_HIGH для входу (поле перевірено 400-пробою)
+};
+
+/**
  * Порядок — це вибір за замовчуванням: main.js бере list[0], коли збереженої
  * моделі в переліку немає. Тому найновіша рекомендована модель стоїть першою.
  * Підписи збігаються з displayName у ListModels, щоб пункт не перейменовувався,
@@ -58,6 +84,7 @@ const CAPS_LITE  = { arbitrary: false, aspects: ASPECTS, imageSizes: ['1K'], qua
  * колись зникне з ListModels, збережений вибір сам перескочить на list[0], тобто 2.1.
  */
 const FALLBACK_MODELS = [
+    { id: 'models/gemini-nano-banana-3',        label: 'Nano Banana 3',       caps: CAPS_NB3 },
     { id: 'models/gemini-nano-banana-2.1',      label: 'Nano Banana 2.1',     caps: CAPS_NB21 },
     { id: 'models/gemini-3-pro-image',          label: 'Nano Banana Pro',     caps: CAPS_PRO },
     { id: 'models/gemini-3.1-flash-image',      label: 'Nano Banana 2',       caps: CAPS_FLASH },
@@ -209,8 +236,33 @@ function normalizeUsage(json) {
     };
 }
 
-async function callOnce({ apiKey, model, prompt, imageBlob, references, plan,
-                          withImageConfig, signal }) {
+/** Рівень якості панелі → thinkingLevel. medium — типове значення API, його не шлемо. */
+const THINKING = { low: 'MINIMAL', high: 'HIGH' };
+
+/**
+ * ⚠️ Без mediaResolution модель бачить вхід лише ~258 токенами (виміряно в
+ * логах сесій обкладинок 2026-12-08) — дрібні обличчя й написи на іконі
+ * «плили». ULTRA_HIGH = 2240 токенів ≈ $0.003 за картинку: найдешевший спосіб
+ * зробити правку вірною оригіналу. Маску не чіпаємо — вона двоколірна.
+ */
+const imagePart = async (blob, referenceType, ultra = false) => {
+    const part = {
+        inline_data: {
+            mime_type: blob.type || 'image/png',
+            data: await blobToBase64(blob),
+        },
+    };
+    if (referenceType) part.imageMetadata = { referenceType };
+    if (ultra && referenceType !== 'MASK') part.mediaResolution = { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' };
+    return part;
+};
+
+/**
+ * Тіло запиту generateContent. Чиста (крім base64) і окрема від транспорту:
+ * якщо колись перейдемо на Interactions API, міняється лише цей будівник.
+ */
+async function buildPayload({ prompt, imageBlob, maskBlob, references, plan, background,
+                              quality, caps, withImageConfig = true }) {
     const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
@@ -218,22 +270,39 @@ async function callOnce({ apiKey, model, prompt, imageBlob, references, plan,
             responseModalities: ['TEXT', 'IMAGE'],   // без цього картинки не буде
         },
     };
-    if (withImageConfig && (plan.aspectRatio || plan.imageSize)) {
-        payload.generationConfig.imageConfig = {};
-        if (plan.aspectRatio) payload.generationConfig.imageConfig.aspectRatio = plan.aspectRatio;
-        if (plan.imageSize)   payload.generationConfig.imageConfig.imageSize   = plan.imageSize;
+    const gc = payload.generationConfig;
+    const ic = {};
+    if (withImageConfig) {
+        if (plan && plan.aspectRatio) ic.aspectRatio = plan.aspectRatio;
+        if (plan && plan.imageSize)   ic.imageSize   = plan.imageSize;
     }
-    // Порядок важливий: спершу область, яку правимо, потім референси —
-    // модель трактує перше зображення як основне.
-    for (const blob of [imageBlob].concat(references || []).filter(Boolean)) {
-        payload.contents[0].parts.push({
-            inline_data: {
-                mime_type: blob.type || 'image/png',
-                data: await blobToBase64(blob),
-            },
-        });
+    const transparent = background === 'transparent' && caps && caps.transparent;
+    if (transparent) {
+        ic.background = 'TRANSPARENT';
+        // прозорість можлива лише в PNG; JPEG з TRANSPARENT — HTTP 400
+        gc.responseFormat = { image: { mimeType: 'IMAGE_PNG' } };
+    }
+    if (Object.keys(ic).length) gc.imageConfig = ic;
+    if (caps && caps.thinking && THINKING[quality]) {
+        gc.thinkingConfig = { thinkingLevel: THINKING[quality] };
     }
 
+    // Порядок важливий: спершу область, яку правимо, потім референси —
+    // модель трактує перше зображення як основне.
+    const useMask = Boolean(maskBlob && imageBlob && caps && caps.mask);
+    const ultra = Boolean(caps && caps.ultraInput);
+    if (imageBlob) {
+        payload.contents[0].parts.push(await imagePart(imageBlob, useMask ? 'BASE_IMAGE' : null, ultra));
+    }
+    if (useMask) payload.contents[0].parts.push(await imagePart(maskBlob, 'MASK'));
+    for (const blob of (references || []).filter(Boolean)) {
+        payload.contents[0].parts.push(await imagePart(blob, null, ultra));
+    }
+    return { payload, useMask, transparent };
+}
+
+async function callOnce({ apiKey, model, signal, ...rest }) {
+    const { payload } = await buildPayload({ ...rest, caps: capsFor(model) });
     let path = String(model).replace(/^\/+/, '');
     if (!path.startsWith('models/')) path = 'models/' + path;
     const json = await request(`${BASE}${path}:generateContent`, {
@@ -255,20 +324,38 @@ async function callWithFallback(args) {
     try {
         return await callOnce({ ...args, withImageConfig: true });
     } catch (e) {
-        const msg = String(e && e.message).toLowerCase();
-        const isConfigReject = e && e.status === 400 &&
-            (msg.includes('imageconfig') || msg.includes('image_config') ||
-             msg.includes('imagesize') || msg.includes('image_size') ||
-             msg.includes('aspectratio') || msg.includes('aspect_ratio') ||
-             msg.includes('unknown name'));
-        if (!isConfigReject) throw e;
+        if (!isConfigReject(e)) throw e;
+        const caps = capsFor(args.model);
+        // Точний розмір не прийнято — спершу пробуємо пару формат+рівень тієї ж моделі.
+        if (args.plan && args.plan.fallback) {
+            console.warn('[google] точний розмір не прийнято — повтор із форматом і рівнем:',
+                         JSON.stringify(args.plan.fallback));
+            try {
+                return await callOnce({ ...args, plan: args.plan.fallback, withImageConfig: true });
+            } catch (e2) {
+                if (!isConfigReject(e2)) throw e2;
+            }
+        }
+        /* ⚠️ Маску чи прозорий фон мовчки НЕ відкидаємо: без них модель
+           перемалювала б усе або дала б непрозоре тло — людина отримала б не те,
+           що просила, і заплатила б за це. Краще чесна помилка. */
+        if ((args.maskBlob && caps.mask) || (args.background === 'transparent' && caps.transparent)) throw e;
         console.warn('[google] imageConfig не прийнято — повтор без керування розміром');
         return callOnce({ ...args, withImageConfig: false });
     }
 }
 
-async function generate({ apiKey, model, prompt, imageBlob, references, plan,
-                          ignorePixels, signal, onProgress }) {
+function isConfigReject(e) {
+    const msg = String(e && e.message).toLowerCase();
+    return Boolean(e && e.status === 400 &&
+        (msg.includes('imageconfig') || msg.includes('image_config') ||
+         msg.includes('imagesize') || msg.includes('image_size') ||
+         msg.includes('aspectratio') || msg.includes('aspect_ratio') ||
+         msg.includes('unknown name')));
+}
+
+async function generate({ apiKey, model, prompt, imageBlob, maskBlob, references, plan,
+                          background, quality, ignorePixels, signal, onProgress }) {
     if (!apiKey) throw new Error(googleI18n.t('provider.noKey', { provider: 'Google' }));
     if (!prompt || !prompt.trim()) throw new Error(googleI18n.t('provider.emptyPrompt'));
 
@@ -276,35 +363,78 @@ async function generate({ apiKey, model, prompt, imageBlob, references, plan,
     // те саме, що в openai.js: інакше «щось геть не те» не діагностується здалеку
     console.log(`[google] ${imageBlob && !ignorePixels
         ? `область іде в запит, вхід ${(imageBlob.size / 1024).toFixed(0)} КБ`
-        : 'БЕЗ пікселів області'}${ignorePixels ? ', «ігнорувати пікселі» увімкнено' : ''}`);
+        : 'БЕЗ пікселів області'}${ignorePixels ? ', «ігнорувати пікселі» увімкнено' : ''}` +
+        `${maskBlob && !ignorePixels && capsFor(model).mask ? ', маска є' : ''}` +
+        `${background === 'transparent' && capsFor(model).transparent ? ', прозорий фон' : ''}`);
     const res = await withRetry(() => callWithFallback({
         apiKey, model, prompt,
         imageBlob: ignorePixels ? null : imageBlob,
-        references, plan, signal,
+        maskBlob: ignorePixels ? null : maskBlob,
+        references, plan, background, quality, signal,
     }), { signal });
     if (onProgress) onProgress(googleI18n.t('provider.done'));
     return res;
+}
+
+/**
+ * Уточнення попереднього результату — через Interactions API.
+ *
+ * Перший хід: пікселі останнього результату + репліка, store:true → id розмови.
+ * Наступні: лише репліка + previous_interaction_id (так само, як OpenAI з
+ * previous_response_id). Без зберігання кожен хід віз би ~4.8 МБ підпису
+ * міркувань назад на сервер — див. google-interactions.js.
+ *
+ * Точного 'WxH' Interactions не приймає — беремо запасну пару формат+рівень.
+ */
+async function refine({ apiKey, model, prompt, previousResponseId, previousImage, plan,
+                        quality, signal, onProgress }) {
+    if (!apiKey) throw new Error(googleI18n.t('provider.noKey', { provider: 'Google' }));
+    if (!prompt || !prompt.trim()) throw new Error(googleI18n.t('provider.emptyPrompt'));
+    if (!previousResponseId && !previousImage) throw new Error(googleI18n.t('provider.refineNoSource'));
+    const tierPlan = plan && plan.fallback ? plan.fallback : (plan || {});
+    if (onProgress) onProgress(googleI18n.t('provider.refining'));
+    console.log(`[google] interactions, ${previousResponseId
+        ? `продовження (${previousResponseId})` : 'перший хід (з пікселями)'}`);
+    const res = await withRetry(() => interactions.create(apiKey, {
+        model, prompt,
+        images: previousResponseId ? [] : [previousImage],
+        previousInteractionId: previousResponseId || null,
+        store: true,
+        aspectRatio: tierPlan.aspectRatio || null,
+        imageSize: tierPlan.imageSize || null,
+        thinking: capsFor(model).thinking ? quality : null,
+        inputResolution: capsFor(model).ultraInput ? 'ultra_high' : null,
+    }, { signal }), { signal });
+    interactions.requireImages(res, googleI18n);
+    if (onProgress) onProgress(googleI18n.t('provider.done'));
+    return { images: [res.images[0].data], responseId: res.id, usage: res.usage };
 }
 
 module.exports = {
     id: 'google',
     label: 'Google Gemini',
     keyName: 'googleApiKey',
-    // Параметра маски в Gemini немає. Область правки модель бачить із того, що
-    // ми надсилаємо саме виділену область (плюс контекст навколо) — тому
-    // прямокутної маски тут просто не існує, і main.js її не будує.
-    // Шов усе одно мʼякшиться: розмиття layer-маски робиться на боці Photoshop.
+    // Маска й прозорий фон — лише в Nano Banana 3 (caps.mask / caps.transparent).
+    // Старші моделі маски не мають: область правки вони бачать із того, що ми
+    // надсилаємо саме виділену область (плюс контекст навколо). Тому на рівні
+    // провайдера — false, а модель вмикає їх своїми caps (див. providers.supports).
     supportsMask: false,
     supportsReferences: true,
-    // Прозорого фону параметром немає — лишається просити словами в промпті.
     supportsTransparent: false,
+    // Пікселі маски: біле = змінити (у OpenAI навпаки — прозоре = змінити).
+    maskPolarity: 'white-edit',
     // Проміжні кадри є лише в новому Interactions API (/v1beta/interactions);
     // цей файл ходить у generateContent, тому потоку тут поки немає.
     supportsStream: false,
+    // Уточнення — через Interactions API (розмова на сервері Google, як у OpenAI).
+    supportsRefine: true,
     keyPage: 'https://aistudio.google.com/apikey',
     models,
     pickImageModels,
     capsFor,
     generate,
+    refine,
+    forget: (apiKey, id) => interactions.remove(apiKey, id),
     _describeRefusal: describeRefusal,
+    _buildPayload: buildPayload,
 };

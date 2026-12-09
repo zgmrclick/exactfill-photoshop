@@ -349,7 +349,28 @@ function boxBlur(src, w, h, radius) {
  * @param {Uint8Array} sel — w*h, 255 = «змінити тут», 0 = «зберегти як контекст»
  * @param {number} feather — повна ширина переходу в пікселях, симетрична навколо контуру
  */
-function buildShapeMaskPng(width, height, sel, feather = 0) {
+/**
+ * Пікселі маски → PNG у потрібній провайдеру полярності.
+ * keep[i]: 0 = змінити, 255 = зберегти (так рахують обидва будівники).
+ *   'alpha'      — OpenAI: RGBA, альфа 0 = змінити.
+ *   'white-edit' — Gemini (Nano Banana 3): сірий без альфи, БІЛЕ = змінити,
+ *                  чорне = зберегти; сервер ріже поріг на 127.
+ */
+function encodeMask(keep, width, height, polarity = 'alpha') {
+    if (polarity === 'white-edit') {
+        const g = new Uint8Array(width * height);
+        for (let i = 0; i < g.length; i++) g[i] = 255 - keep[i];
+        return encodePng(g, width, height, 1);
+    }
+    const px = new Uint8Array(width * height * 4);
+    for (let i = 0, o = 0; i < keep.length; i++, o += 4) {
+        px[o] = px[o + 1] = px[o + 2] = keep[i];  // RGB косметика, провайдер читає альфу
+        px[o + 3] = keep[i];
+    }
+    return encodePng(px, width, height, 4);
+}
+
+function buildShapeMaskPng(width, height, sel, feather = 0, polarity = 'alpha') {
     if (!sel || sel.length !== width * height) {
         throw new Error(pngI18n.t('png.emptyMask'));
     }
@@ -372,20 +393,18 @@ function buildShapeMaskPng(width, height, sel, feather = 0) {
     if (maxX < 0) throw new Error(pngI18n.t('png.emptyMask'));
     const f = Math.min(feather, (maxX - minX) / 2, (maxY - minY) / 2);
     const soft = f >= 2 ? boxBlur(sel, width, height, f / 3) : sel;
-    const px = new Uint8Array(width * height * 4);
+    const keep = new Uint8Array(width * height);
     let editable = 0;
-    for (let i = 0, o = 0; i < width * height; i++, o += 4) {
-        const a = 255 - soft[i];            // alpha: 0 = змінити, 255 = зберегти
-        if (a < 128) editable++;
-        px[o] = px[o + 1] = px[o + 2] = a;  // RGB косметика, провайдер читає альфу
-        px[o + 3] = a;
+    for (let i = 0; i < width * height; i++) {
+        keep[i] = 255 - soft[i];            // 0 = змінити, 255 = зберегти
+        if (keep[i] < 128) editable++;
     }
     // Порожня маска означала б «нічого не міняти» — модель повернула б вхід.
     if (!editable) throw new Error(pngI18n.t('png.emptyMask'));
-    return encodePng(px, width, height, 4);
+    return encodeMask(keep, width, height, polarity);
 }
 
-function buildRectMaskPng(width, height, rect, feather = 0) {
+function buildRectMaskPng(width, height, rect, feather = 0, polarity = 'alpha') {
     const L = Math.max(0, Math.round(rect.left));
     const T = Math.max(0, Math.round(rect.top));
     const R = Math.min(width, Math.round(rect.right));
@@ -400,11 +419,11 @@ function buildRectMaskPng(width, height, rect, feather = 0) {
     // RGBA, а не «сірий + альфа»: приклад у документації OpenAI саме такий, і
     // формат маски не варто робити екзотичнішим за потрібне — альфа тут єдине,
     // що читає провайдер, але тип 4 уже одного разу коштував нам розслідування
-    const px = new Uint8Array(width * height * 4);
+    const keep = new Uint8Array(width * height);
     for (let y = 0; y < height; y++) {
         const dy = Math.min(y - T, B - 1 - y);
-        let o = y * width * 4;
-        for (let x = 0; x < width; x++, o += 4) {
+        let o = y * width;
+        for (let x = 0; x < width; x++, o++) {
             const dx = Math.min(x - L, R - 1 - x);
             const d = Math.min(dx, dy);              // >0 усередині, <0 назовні
             let a;
@@ -416,19 +435,18 @@ function buildRectMaskPng(width, height, rect, feather = 0) {
                 t = t * t * (3 - 2 * t);             // smoothstep — без злому на краях смуги
                 a = Math.round(255 * (1 - t));
             }
-            px[o] = px[o + 1] = px[o + 2] = a;   // RGB: косметика, провайдер його не читає
-            px[o + 3] = a;                       // alpha: 0 = змінити, 255 = зберегти
+            keep[o] = a;                         // 0 = змінити, 255 = зберегти
         }
     }
-    return encodePng(px, width, height, 4);
+    return encodeMask(keep, width, height, polarity);
 }
 
 /* ── JPEG відповіді ─────────────────────────────────────────────────────────
  *
- * ⚠️ Gemini `generateContent` віддає ЛИШЕ JPEG (виміряно 2026-10-08):
- * enum `responseFormat.image.mimeType` приймає `IMAGE_JPEG` і відкидає будь-яку
- * назву PNG, а в `imageConfig` поля формату немає зовсім. Попросити PNG
- * неможливо — тому вставка мусить знати другий формат.
+ * ⚠️ Gemini `generateContent` віддає JPEG (виміряно 2026-10-08: тоді enum
+ * `responseFormat.image.mimeType` приймав лише `IMAGE_JPEG`). З Nano Banana 3
+ * (2026-12-08) `IMAGE_PNG` приймається, і з прозорим фоном приходить RGBA PNG —
+ * плагін просить PNG лише тоді. Тому вставка мусить знати обидва формати.
  *
  * Тут лише те, що потрібно place.js: розмір (з SOF) і роздільність (JFIF APP0,
  * аналог pHYs). Піксели не декодуємо — Photoshop робить це сам у placeEvent.

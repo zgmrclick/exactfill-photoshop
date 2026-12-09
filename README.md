@@ -34,7 +34,7 @@ uses a real selection and shows the generated result returned as a precisely pla
 
 ## Install
 
-Download `ExactFill-1.8.0.zip` from [Releases](https://github.com/zgmrclick/exactfill-photoshop/releases),
+Download `ExactFill-1.9.0.zip` from [Releases](https://github.com/zgmrclick/exactfill-photoshop/releases),
 extract it completely, and close Photoshop before copying the folder.
 
 ### Windows
@@ -135,6 +135,28 @@ See [Support](SUPPORT.md), [Security](SECURITY.md), and
 ExactFill is free and open source. If it saves you time, you can
 [support its development on Ko-fi](https://ko-fi.com/havryil89140). A star, a useful
 bug report, a short demo, or sharing ExactFill with another Photoshop user also helps.
+
+## Command line (scripts and AI agents)
+
+`bin/exactfill.js` runs the same providers without Photoshop (Node.js 20+). It prints
+one JSON object, writes a `.json` sidecar next to each image and keeps a local
+spend ledger.
+
+```bash
+export GEMINI_API_KEY=…            # or OPENAI_API_KEY
+bin/exactfill.js gen "ornate gold frame on deep blue, no text" --print 210x297mm@300 --dry-run
+bin/exactfill.js gen "ornate gold frame on deep blue, no text" --print 210x297mm@300 --out cover.png
+bin/exactfill.js edit photo.png "replace the sky with dawn" --rect 0,0,2400,700
+bin/exactfill.js refine --from cover.json "make the gold warmer"
+bin/exactfill.js upscale cover.png --to 4K
+bin/exactfill.js cutout photo.png "the censer"
+bin/exactfill.js layers poster.png "the title; the icon"
+bin/exactfill.js --help
+```
+
+`--print` sizes are exact in pixels and dpi without stretching: the image is made in the
+right aspect, upscaled by the model if needed, then resized (macOS `sips`).
+`EXACTFILL_BUDGET_USD` sets a daily spending cap.
 
 ## Development
 

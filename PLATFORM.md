@@ -112,12 +112,29 @@
 - Google: ID нових моделей може не містити `-image` → розбір каталогу — `pickImageModels()`; **порядок
   `FALLBACK_MODELS` = дефолт**. ListModels перелічує й вимкнені. Дати вимкнення звіряти на обох сторінках
   Google (pricing і deprecations суперечать).
-- **Gemini `generateContent` віддає лише JPEG** (`IMAGE_JPEG` — єдине валідне значення). `png.prepareForPlace()`
-  визначає формат за байтами.
+- **Gemini `generateContent` віддає JPEG**; з Nano Banana 3 (2026-12-08) приймається `responseFormat.image.mimeType:
+  IMAGE_PNG` — плагін просить його лише з прозорим фоном. `png.prepareForPlace()` визначає формат за байтами.
+- **Nano Banana 3 у `generateContent`** (поля — 400-проби, поведінка — платні виміри 2026-12-08, ≈$0.11):
+  `imageConfig.imageSize: 'WxH'` без `aspectRatio` → рівно 960×576 на запит 960×576 (оплата 1K, 7 с);
+  `imageConfig.background: TRANSPARENT` + PNG → RGBA, 65 % пікселів α=0; маска: `Part.imageMetadata.referenceType`
+  `BASE_IMAGE`/`MASK` на частинах-зображеннях, маска — сірий PNG, **біле = змінити** (у OpenAI навпаки) —
+  поза маскою кадр не змінився. Основа 600×360 → 400 «invalid argument»: плагін тягне меншу сторону до 512
+  і площу ≤ 2048² (`geometry.fitPixelRange`, маска будується одразу в цьому розмірі).
+  `thinkingConfig.thinkingLevel` ← рівень якості (low→MINIMAL, high→HIGH). Маску чи прозорість при 400
+  на `imageConfig` **не** відкидаємо мовчки — чесна помилка.
+- **Interactions API (`/v1beta/interactions`, GA 06.2026) — гібрид, не повний перехід** (400-проби + платно
+  2026-12-08). Там: уточнення Gemini (`store:true` + `previous_interaction_id`, як `previous_response_id` в OpenAI),
+  `task:upscale|svg_layering`, кілька зображень у відповіді (шари), `google_search`, нові моделі. Лишається
+  в `generateContent`: **точний `imageSize:'WxH'`** (Interactions бере лише `512|1K|2K|4K|8K` → 400) — це
+  ядро ExactFill; і **Batch API (−50 %)**, якого в Interactions немає. `background`/`annotations` — лише v1beta.
+  Хід без зберігання мусить нести крок `thought` з підписом ≈4.8 МБ (інакше 400 «must start with a thought
+  block») — тому розмова на сервері, а не в клієнті; `remove()` стирає її. Збільшення: лише зображення
+  (текст → 400), без `aspect_ratio`, 8K — з входу ≥2K. `resolution:'ultra_high'` на вхідних (не на масці):
+  інакше ~258 токенів на картинку й деталі «пливуть».
 - Багатохідне уточнення в `/v1/responses` — лише `previous_response_id`: подати `image_generation_call`
   за id з міркувальною моделлю-господарем → 400 (бракує `reasoning`-предка). Інструмент приймає своє поле `model`.
 - Preview лише в OpenAI-потоці: обов'язково `partial_images:3` (типово 0 = лише фінал); SSE може йти з CRLF.
-  Gemini — `generateContent` без проміжних; міграція на Interactions API — окрема робота.
+  Gemini — без проміжних (ні `generateContent`, ні Interactions їх не дають).
 
 ## Мережа і транспорт через curl
 
@@ -157,6 +174,10 @@
   `netFetch`: блок GitHub не має перемикати глобальний маршрут провайдерів на curl. Фонова перевірка
   мовчить при відмові — без вікна консолі на Windows щодня. Самооновлення немає свідомо: `plugin:/`
   лише на читання, а писати в Plug-ins обхідним шляхом = плагін, що сам переписує свій код.
+  Нова версія → спливне вікно (`<dialog>` + `uxpShowModal`) **раз на версію**: короткий опис релізу
+  (лише `textContent`), кнопка «Завантажити» = пряме посилання на `ExactFill-*.zip` (лише з нашого
+  `releases/download/`), кроки заміни теки. Creative Cloud / `.ccx` свідомо не використовуємо (рішення
+  власника 2026-12-08): спосіб встановлення — копія теки в Plug-ins.
 
 ## UXP UI
 
@@ -237,3 +258,17 @@
   у `finally`. Щоб побачити `.code` після прибирання — **hardlink** (`ln`) під час запиту; `.cfg` не
   копіювати (там ключ). Мережевий стан дочірнього curl — `lsof -nP -a -p <pid> -i`. Перевіряти з
   **холодним** DNS-кешем (TTL імені ≤5 хв; `dig` показує залишок): теплий кеш ховає застрягання.
+
+## CLI `bin/exactfill.js` (для агентів і скриптів)
+
+- Той самий код провайдерів, що й панель — CLI не має власної копії API. stdout — один JSON, логи
+  провайдерів — у stderr (`console.log` перехоплено), помилки — `error: recitation|safety|rate_limit|…`, код 2.
+- Маршрут: точний розмір (`--print`, `--size WxH`) → `generateContent`; решта → Interactions.
+  `--print 210x297mm@300`: точний кадр ≤2048², далі `upscale` до 4K/8K, далі `sips` до точних пікселів і dpi.
+  Виміряно: A4 → 1584×2240 → 4K → рівно 2480×3508 @300.
+- Маска з прямокутника (`--rect`) чи файла будь-якої полярності; основу тягне в 512…2048² і повертає
+  результат у розмір основи. Виміряно: поза прямокутником середня різниця 0.68/765.
+- `cutout` переміщує/масштабує об'єкт попри прохання «на місці»; `layers` тримає позиції — для
+  вирізання «на місці» брати `layers`.
+- Ключі й налаштування — лише з env (`GEMINI_API_KEY`, `OPENAI_API_KEY` або `EXACTFILL_ENV_FILE`,
+  `EXACTFILL_HOME`, `EXACTFILL_BUDGET_USD`). У zip плагіна `bin/` не входить.

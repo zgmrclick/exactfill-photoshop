@@ -17,6 +17,7 @@ const mainI18n     = require('./i18n.js');
 const { LS, currentProvider, readSettings } = require('./panel-settings.js');
 const { $, state } = require('./panel-ui.js');
 const { findMarkupLayer } = require('./layer-tree.js');
+const providers    = require('./providers/index.js');
 
 /* ── Виділення ─────────────────────────────────────────────────────────────── */
 
@@ -88,9 +89,11 @@ function expandForContext(target, doc, padPercent) {
  * 1227 КБ PNG. Формула формату — та сама, що в capture.captureRegion:
  * lossless = wantLossless || requirePng.
  */
-function inputPlan(s, provider, ctx, withMarkup = false) {
+function inputPlan(s, provider, ctx, withMarkup = false, model = null) {
     // Позначки й маска разом — HTTP 400 (довідник OpenAI): позначки самі кажуть «де».
-    const wantMask = provider.supportsMask && s.padPercent > 0 && !s.ignorePixels && !withMarkup;
+    // Маску дає МОДЕЛЬ: у Google — лише Nano Banana 3.
+    const wantMask = providers.supports(provider, model, 'mask') &&
+        s.padPercent > 0 && !s.ignorePixels && !withMarkup;
     const lossless = s.lossless || wantMask;
     return {
         wantMask,
@@ -184,10 +187,14 @@ async function refreshPlanLine() {
             }
         } else if (plan.aspectRatio) {
             what = `${plan.aspectRatio} · ${plan.imageSize}`;
+        } else if (/^\d+x\d+$/.test(String(plan.imageSize || ''))) {
+            // Gemini з точним розміром (Nano Banana 3)
+            const [w, h] = String(plan.imageSize).split('x').map(Number);
+            what = `${w}×${h} · ${(w * h / 1e6).toFixed(2)} ${mainI18n.t('unit.megapixels')}`;
         } else {
             what = mainI18n.t('plan.defaultSize');
         }
-        const io = inputPlan(s, provider, ctx, Boolean(markupLayerFor(doc, provider, model, s)));
+        const io = inputPlan(s, provider, ctx, Boolean(markupLayerFor(doc, provider, model, s)), model);
         const inputNote = !io.sendsPixels
             ? ` · ${mainI18n.t('plan.inputNone')}`
             : ` · ${mainI18n.t(io.viaDuplicate ? 'plan.inputPngLarge'
